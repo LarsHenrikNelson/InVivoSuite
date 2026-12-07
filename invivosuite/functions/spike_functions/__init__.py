@@ -9,7 +9,13 @@ from .spike_freq_adapt import *
 from .spike_metrics import *
 from .spike_synchrony import synchronous_periods
 from .sttc_methods import *
-from .synthetic_spike_train import _fit_iei, gen_spike_train
+from .synthetic_spike_train import (
+    _fit_iei,
+    circular_shift_train,
+    gen_spike_train,
+    jitter_train,
+    shuffle_ieis,
+)
 from .word_analysis import WordAnalyzer
 from .lziv import lziv_complexity
 from .seqnmf import seqNMF
