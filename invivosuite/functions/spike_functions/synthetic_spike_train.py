@@ -201,8 +201,13 @@ def circular_shift_train(
     (with wrap-around), which preserves the spike count and the exact sequence
     of inter-event intervals. Slow temporal structure and rate co-modulation
     are preserved, making this the most conservative of the surrogate methods.
-    Note that only ``~(stop - start) / min_shift`` distinct surrogates exist,
-    so the null distribution has a limited number of unique values.
+    The number of distinct surrogates is limited by the shift grid: integer
+    spike times admit about ``stop - start`` distinct integer shifts (fewer
+    once the border shifts are excluded), while float spike times admit a
+    continuum of shifts. Note that rotating the inter-event-interval sequence
+    instead of the time axis would only admit ``n`` distinct surrogates for a
+    train with ``n`` spikes, capping the smallest attainable exact p-value at
+    ``2 / (n + 1)``. See ``sttc_methods.surrogate_support``.
 
     Args:
         spk_times (np.ndarray): Spike times of the train within ``[start, stop]``.

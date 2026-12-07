@@ -14,9 +14,11 @@ from invivosuite.functions.spike_functions.sttc_methods import (
     _shuffle_bootstrap_sttc,
     _sttc_sig,
     sttc,
+    sttc_significance,
     sttc_python,
     sttc_surrogate_dist,
     surrogate_p_value,
+    surrogate_support,
 )
 from invivosuite.functions.spike_functions.synthetic_spike_train import (
     circular_shift_train,
@@ -437,3 +439,195 @@ def test_legacy_wrappers_run():
     assert dist.shape == (20,) and np.isfinite(dist).all()
     dist = _jitter_bootstrap_sttc(t1, t2, DT, START, STOP, reps=20, rng=101)
     assert dist.shape == (20,) and np.isfinite(dist).all()
+
+
+def test_iei_rotation_equals_circular_time_shift():
+    # rotating the cyclic IEI sequence by k intervals is exactly a circular
+    # time shift onto one of the train's own spike times: a train with n
+    # spikes therefore has only n distinct rotation surrogates
+    rng = np.random.default_rng(123)
+    span = 10_000
+    times = np.sort(rng.choice(np.arange(span), size=40, replace=False))
+    n = times.size
+    gaps = np.diff(np.concatenate([times, [times[0] + span]]))
+    shifts = set()
+    for i in range(n):
+        rotated = np.sort((times[0] + np.cumsum(np.roll(gaps, -i))) % span)
+        shift = int((times[0] - times[i]) % span)
+        shifts.add(shift)
+        shifted = circular_shift_train(times, 0, span, shift)
+        np.testing.assert_array_equal(rotated.astype(shifted.dtype), shifted)
+    assert len(shifts) == n  # all rotations are distinct surrogates
+
+
+def test_surrogate_support_values():
+    t1 = np.array([0, 30, 100, 250, 480, 700, 950], dtype=np.int64)
+    t2 = np.array([25, 75, 200, 410, 640, 830, 975], dtype=np.int64)
+    # integer circular shifts: floor(span - min_shift) - ceil(min_shift) + 1
+    support = surrogate_support(
+        t1, t2, dt=5.0, start=0, stop=1000, method="circular_shift", min_shift=5
+    )
+    assert support == 991
+    # float spike times: a continuum of shifts
+    assert surrogate_support(
+        t1.astype(float), t2.astype(float), dt=5.0, start=0.0, stop=1000.0
+    ) == np.inf
+    # continuous nulls
+    assert surrogate_support(t1, t2, dt=5.0, start=0, stop=1000, method="poisson") == np.inf
+    assert surrogate_support(t1, t2, dt=5.0, start=0, stop=1000, method="jitter") == np.inf
+    # isi_shuffle: multiset permutation counts of both IEI sequences
+    a = np.array([0, 1, 2, 4], dtype=np.int64)  # IEIs [1, 1, 2] -> 3! / 2! = 3
+    b = np.array([0, 1, 3, 6], dtype=np.int64)  # IEIs [1, 2, 3] -> 3! = 6
+    assert (
+        surrogate_support(a, b, dt=1.0, start=0, stop=10, method="isi_shuffle") == 18
+    )
+
+
+def test_surrogate_dist_warns_when_reps_exceed_support():
+    t1 = np.array([0, 3, 10, 25, 48, 70, 95], dtype=np.int64)
+    t2 = np.array([2, 15, 33, 51, 66, 84, 99], dtype=np.int64)
+    with pytest.warns(UserWarning, match="distinct surrogates"):
+        sttc_surrogate_dist(
+            t1, t2, dt=2.0, start=0, stop=100, method="circular_shift",
+            reps=200, rng=1,
+        )
+    # support-satisfying draws and continuous nulls must stay silent
+    import warnings as _warnings
+
+    with _warnings.catch_warnings():
+        _warnings.simplefilter("error")
+        sttc_surrogate_dist(
+            t1, t2, dt=2.0, start=0, stop=100, method="circular_shift",
+            reps=50, rng=1,
+        )
+        sttc_surrogate_dist(
+            t1, t2, dt=2.0, start=0, stop=100, method="poisson", reps=200, rng=1
+        )
+
+
+def test_csm_tail_boundaries():
+    from invivosuite.functions.spike_functions.sttc_methods import _CSMTail
+
+    # all-zero exceedances: the CSM rule (n+1) b(n, alpha, S_n) <= eps fires
+    # around n ~ 380 for alpha = eps = 0.025 and decides "reject"
+    tail = _CSMTail(0.025, 0.025, min_reps=1)
+    decision = tail.update(np.zeros(1000, dtype=np.int64))
+    assert decision == "reject"
+    assert 350 <= tail.tau_n <= 420
+    assert tail.tau_s == 0
+    # a fired tail is frozen
+    assert tail.update(np.ones(10, dtype=np.int64)) is None
+    # frequent exceedances stop immediately as "not_reject"
+    tail = _CSMTail(0.025, 0.025, min_reps=1)
+    rng = np.random.default_rng(7)
+    decision = tail.update(rng.uniform(0, 1, 2000) < 0.5)
+    assert decision == "not_reject"
+    assert tail.tau_n <= 50
+    # min_reps delays the decision
+    tail = _CSMTail(0.025, 0.025, min_reps=10_000)
+    assert tail.update(np.zeros(999, dtype=np.int64)) is None
+    assert tail.state == "running"
+
+
+def test_csm_tail_error_rates():
+    # empirical resampling risk of the CSM tail rule at the threshold and away
+    # from it (Ding, Gandy & Hahn 2020, Theorem 1: RR < eps uniformly)
+    from invivosuite.functions.spike_functions.sttc_methods import _CSMTail
+
+    alpha, eps, sims = 0.025, 0.025, 400
+    rng = np.random.default_rng(31)
+
+    def rate(p):
+        decisions = []
+        for _ in range(sims):
+            tail = _CSMTail(alpha, eps, min_reps=1)
+            indicators = rng.uniform(0.0, 1.0, 20_000) < p
+            out = tail.update(indicators)
+            decisions.append(out if out is not None else "inconclusive")
+        return {d: decisions.count(d) / sims for d in ("reject", "not_reject")}
+
+    at_threshold = rate(alpha)
+    assert at_threshold["reject"] <= 0.06  # RR bound: < eps = 0.025 (+ slack)
+    assert rate(0.5)["reject"] <= 0.06  # far above the threshold
+    assert rate(0.01)["not_reject"] <= 0.06  # below the threshold
+    assert rate(0.5)["not_reject"] > 0.9  # power on the not-reject side
+
+
+def test_sttc_significance_rejects_synchrony():
+    t1, _ = _two_trains()
+    res = sttc_significance(t1, t1.copy(), dt=DT, start=START, stop=STOP, rng=201)
+    assert res.decision == "reject"
+    assert res.reps < 5_000  # early stop well before the cap
+    assert res.p_value <= 0.05
+    assert res.ci_high <= 0.025 + 1e-12  # interval certified below alpha / 2
+    assert res.tail in ("right", "left")
+    assert res.surrogates.shape == (res.reps,)
+
+
+def test_sttc_significance_null_pair_not_rejected():
+    t1, t2 = _two_trains()
+    res = sttc_significance(t1, t2, dt=DT, start=START, stop=STOP, rng=202)
+    assert res.decision in ("fail_to_reject", "inconclusive")
+    assert res.reps <= 10_000
+    if res.decision == "fail_to_reject":
+        assert res.p_value > 0.05
+        assert res.ci_low >= 0.025 - 1e-12
+    assert res.tail == "none"
+
+
+def test_sttc_significance_reproducible():
+    t1, t2 = _two_trains()
+    a = sttc_significance(t1, t2, dt=DT, start=START, stop=STOP, rng=203)
+    b = sttc_significance(t1, t2, dt=DT, start=START, stop=STOP, rng=203)
+    c = sttc_significance(t1, t2, dt=DT, start=START, stop=STOP, rng=204)
+    assert (a.decision, a.reps, a.p_value, a.tail) == (
+        b.decision,
+        b.reps,
+        b.p_value,
+        b.tail,
+    )
+    np.testing.assert_array_equal(a.surrogates, b.surrogates)
+    assert not np.array_equal(a.surrogates, c.surrogates)
+
+
+def test_sttc_significance_invalid_params():
+    t1, t2 = _two_trains()
+    base = dict(dt=DT, start=START, stop=STOP, rng=1)
+    with pytest.raises(ValueError, match="alpha"):
+        sttc_significance(t1, t2, alpha=0.0, **base)
+    with pytest.raises(ValueError, match="risk_eps"):
+        sttc_significance(t1, t2, risk_eps=1.0, **base)
+    with pytest.raises(ValueError, match="max_reps"):
+        sttc_significance(t1, t2, max_reps=0, **base)
+    with pytest.raises(ValueError, match="min_reps"):
+        sttc_significance(t1, t2, min_reps=100, max_reps=50, **base)
+    with pytest.raises(ValueError, match="chunk_reps"):
+        sttc_significance(t1, t2, chunk_reps=0, **base)
+
+
+def test_sttc_significance_power_on_synchronized_pairs():
+    rng = np.random.default_rng(55)
+    for _ in range(5):
+        a = gen_spike_train(STOP, 5.0, rng=int(rng.integers(1e9)))
+        b = np.sort(a + rng.uniform(0.0, DT / 2, a.size))
+        res = sttc_significance(
+            a, b, dt=DT, start=START, stop=STOP, rng=int(rng.integers(1e9))
+        )
+        assert res.decision == "reject"
+
+
+def test_sttc_significance_unconditional_level():
+    # under truly independent trains the empirical "reject" rate must match
+    # alpha (the sequential guarantee keeps the level intact)
+    rng = np.random.default_rng(77)
+    rejects = 0
+    sims = 100
+    for _ in range(sims):
+        a = gen_spike_train(STOP, 3.0, rng=int(rng.integers(1e9)))
+        b = gen_spike_train(STOP, 3.0, rng=int(rng.integers(1e9)))
+        res = sttc_significance(
+            a, b, dt=0.02, start=START, stop=STOP,
+            max_reps=2000, min_reps=50, rng=int(rng.integers(1e9)),
+        )
+        rejects += res.decision == "reject"
+    assert rejects <= 12  # expected ~ alpha * sims = 5

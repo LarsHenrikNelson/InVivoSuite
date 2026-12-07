@@ -1,11 +1,15 @@
-from typing import Literal, Union
+import math
+import warnings
+from typing import Literal, NamedTuple, Union
 
 import numpy as np
 from numba import njit, prange
+from scipy import stats
 
 from .synthetic_spike_train import _as_generator
 
 __all__ = [
+    "SttcSignificanceResult",
     "_gen_bootstrap_sttc",
     "_jitter_bootstrap_sttc",
     "_shift_bootstrap_sttc",
@@ -14,8 +18,10 @@ __all__ = [
     "sttc_ele",
     "sttc_python",
     "sttc",
+    "sttc_significance",
     "sttc_surrogate_dist",
     "surrogate_p_value",
+    "surrogate_support",
 ]
 
 
@@ -777,6 +783,288 @@ def _jitter_chunk(rows, times, start, span, window, rng):
     return mat
 
 
+class _Prep(NamedTuple):
+    """Validated inputs and per-method constants for surrogate generation."""
+
+    method: str
+    t1: np.ndarray
+    t2: np.ndarray
+    dt: float
+    start: float
+    stop: float
+    span: float
+    was_int_2: bool
+    params: tuple
+
+
+def _prepare_surrogates(
+    spk_times_1: np.ndarray,
+    spk_times_2: np.ndarray,
+    dt: float | int,
+    start: float | int,
+    stop: float | int,
+    method: str,
+    refractory_1: float | None = None,
+    refractory_2: float | None = None,
+    gen_type: Literal["poisson", "lognormal"] = "poisson",
+    min_shift: float | None = None,
+    jitter_window: float | None = None,
+) -> _Prep:
+    """Validate surrogate arguments and precompute the per-method constants.
+
+    Shared by ``sttc_surrogate_dist`` and ``sttc_significance`` so both entry
+    points raise identical errors for invalid input.
+    """
+    if dt <= 0:
+        raise ValueError("dt must be positive.")
+    if stop <= start:
+        raise ValueError("stop must be larger than start.")
+    was_int_2 = np.asarray(spk_times_2).dtype.kind in "iu"
+    t1 = np.sort(np.asarray(spk_times_1, dtype=np.float64).ravel())
+    t2 = np.sort(np.asarray(spk_times_2, dtype=np.float64).ravel())
+    if t1.size == 0 or t2.size == 0:
+        raise ValueError("Both spike trains must contain at least one spike.")
+    if t1[0] < start or t1[-1] > stop or t2[0] < start or t2[-1] > stop:
+        raise ValueError("Spike times must lie within [start, stop].")
+    dt = float(dt)
+    start = float(start)
+    stop = float(stop)
+    span = stop - start
+
+    if method == "poisson":
+        params = []
+        for times, refractory in ((t1, refractory_1), (t2, refractory_2)):
+            rate = times.size / span
+            if gen_type == "poisson":
+                if refractory is None:
+                    if times.size < 2:
+                        raise ValueError(
+                            "Auto-fitting the refractory period needs at least "
+                            "two spikes per train; pass refractory explicitly."
+                        )
+                    loc = float(np.min(np.diff(times)))
+                else:
+                    loc = float(refractory)
+                if loc < 0:
+                    raise ValueError("The refractory period cannot be negative.")
+                if loc >= 1.0 / rate:
+                    raise ValueError(
+                        f"The refractory period ({loc}) must be smaller than "
+                        f"1 / rate ({1.0 / rate}) to keep a positive scale."
+                    )
+                params.append(("shiftexp", loc, 1.0 / rate - loc))
+            elif gen_type == "lognormal":
+                if refractory is not None:
+                    raise ValueError(
+                        "Refractory is only supported for gen_type='poisson'."
+                    )
+                if times.size < 3:
+                    raise ValueError(
+                        "Lognormal rate matching needs at least three spikes "
+                        "per train."
+                    )
+                sigma = float(np.std(np.log(np.diff(times))))
+                params.append(("lognormal", -np.log(rate) - sigma**2 / 2, sigma))
+            else:
+                raise ValueError("gen_type must be 'poisson' or 'lognormal'.")
+        n_est_1 = int(np.ceil(t1.size + 4 * np.sqrt(max(t1.size, 1.0))) + 10)
+        n_est_2 = int(np.ceil(t2.size + 4 * np.sqrt(max(t2.size, 1.0))) + 10)
+        return _Prep(
+            method, t1, t2, dt, start, stop, span, was_int_2,
+            (params[0], params[1], n_est_1, n_est_2),
+        )
+
+    if method == "isi_shuffle":
+        if t1.size < 2 or t2.size < 2:
+            raise ValueError("ISI shuffling needs at least two spikes per train.")
+        return _Prep(
+            method, t1, t2, dt, start, stop, span, was_int_2,
+            (np.diff(t1), np.diff(t2)),
+        )
+
+    if method == "circular_shift":
+        if min_shift is None:
+            min_shift = dt
+        if min_shift < 0:
+            raise ValueError("min_shift cannot be negative.")
+        if span < 2 * min_shift:
+            raise ValueError(
+                "The analysis window is too short: circular shifts need "
+                "stop - start >= 2 * min_shift."
+            )
+        lo = float(min_shift)
+        hi = span - lo
+        lo_i = int(np.ceil(lo))
+        hi_i = int(np.floor(hi))
+        if was_int_2 and lo_i > hi_i:
+            raise ValueError(
+                "The min_shift range contains no integer shift for "
+                "integer spike times."
+            )
+        return _Prep(
+            method, t1, t2, dt, start, stop, span, was_int_2,
+            (lo, hi, lo_i, hi_i),
+        )
+
+    if method == "jitter":
+        window = 4.0 * dt if jitter_window is None else float(jitter_window)
+        if window < 0:
+            raise ValueError("The jitter window cannot be negative.")
+        return _Prep(method, t1, t2, dt, start, stop, span, was_int_2, (window,))
+
+    raise ValueError(
+        f"Unknown method '{method}'. Use 'poisson', 'isi_shuffle', "
+        "'circular_shift' or 'jitter'."
+    )
+
+
+def _multiset_permutations(values: np.ndarray) -> int:
+    """Number of distinct permutations of a sequence (multinomial count)."""
+    _, counts = np.unique(values, return_counts=True)
+    total = math.factorial(int(values.size))
+    for count in counts:
+        total //= math.factorial(int(count))
+    return total
+
+
+def _support_from_prep(prep: _Prep) -> int | float:
+    """Distinct surrogate realizations available under the prepared null."""
+    if prep.method == "circular_shift":
+        if not prep.was_int_2:
+            return np.inf
+        _, _, lo_i, hi_i = prep.params
+        return max(hi_i - lo_i + 1, 0)
+    if prep.method == "isi_shuffle":
+        return _multiset_permutations(np.diff(prep.t1)) * _multiset_permutations(
+            np.diff(prep.t2)
+        )
+    # "poisson" and "jitter" have continuous degrees of freedom
+    return np.inf
+
+
+def surrogate_support(
+    spk_times_1: np.ndarray,
+    spk_times_2: np.ndarray,
+    dt: float | int,
+    start: float | int,
+    stop: float | int,
+    method: Literal["poisson", "isi_shuffle", "circular_shift", "jitter"] = "circular_shift",
+    min_shift: float | None = None,
+) -> int | float:
+    """Number of distinct surrogate realizations the null model can produce.
+
+    Monte-Carlo p-values cannot resolve tails finer than the support of the
+    null: with only ``m`` distinct surrogates, the smallest attainable exact
+    two-sided p-value is ``2 / (m + 1)`` no matter how many reps are drawn, and
+    additional draws merely repeat realizations.
+
+    The count is of distinct *realizations* (surrogate spike trains); for very
+    short trains the number of distinct STTC values can be smaller, since
+    different surrogates can yield the same coefficient.
+
+    Args:
+        spk_times_1 (np.ndarray): Spike times of train 1 within ``[start, stop]``.
+        spk_times_2 (np.ndarray): Spike times of train 2 within ``[start, stop]``.
+        dt (float | int): Coincidence window of the STTC.
+        start (float | int): Start of the analysis window.
+        stop (float | int): End of the analysis window.
+        method (Literal["poisson", "isi_shuffle", "circular_shift", "jitter"], optional):
+            Null model. "poisson" and "jitter" draw continuous ensembles
+            (unbounded support); "isi_shuffle" support is the product of the
+            multiset permutation counts of both trains' IEIs; "circular_shift"
+            support is the number of admissible integer shifts for integer
+            spike times and unbounded for float spike times.
+            Defaults to "circular_shift".
+        min_shift (float | None, optional): Smallest circular shift; None
+            defaults to dt. Defaults to None.
+
+    Returns:
+        int | float: Exact number of distinct surrogates (a Python int, which
+        can be astronomically large for "isi_shuffle"), or ``np.inf`` when the
+        null has continuous degrees of freedom.
+    """
+    prep = _prepare_surrogates(
+        spk_times_1, spk_times_2, dt, start, stop, method, min_shift=min_shift
+    )
+    return _support_from_prep(prep)
+
+
+def _warn_limited_support(
+    support: int | float, method: str, label: str, value: int
+) -> None:
+    """Warn that the requested number of draws exceeds the null's support."""
+    warnings.warn(
+        f"The '{method}' null only supports {support} distinct surrogates for "
+        f"these spike trains; {label}={value} exceeds it, so surrogates will "
+        f"repeat realizations and exact p-values cannot go below "
+        f"2 / ({support} + 1). Consider fewer draws, a different null, or "
+        "exhaustive enumeration (see surrogate_support).",
+        UserWarning,
+        stacklevel=2,
+    )
+
+
+def _row_bytes(prep: _Prep) -> int:
+    """Approximate working-set bytes per surrogate row (for chunk sizing)."""
+    if prep.method == "poisson":
+        _, _, n_est_1, n_est_2 = prep.params
+        return 24 * (n_est_1 + n_est_2) + 256
+    if prep.method == "circular_shift":
+        return 24 * prep.t2.size + 256
+    return 24 * (prep.t1.size + prep.t2.size) + 256
+
+
+class _SurrogateStream:
+    """Draw surrogate STTC values from a prepared null in adjustable chunks.
+
+    The chunk sizes are chosen by the caller, so ``sttc_surrogate_dist``
+    (fixed ``reps``) and ``sttc_significance`` (sequential, early-stopping)
+    share the exact same per-method generation code and random consumption
+    pattern.
+    """
+
+    def __init__(self, prep: _Prep, rng: np.random.Generator):
+        self._prep = prep
+        self._rng = rng
+
+    def draw(self, rows: int) -> np.ndarray:
+        """Evaluate the STTC of exactly ``rows`` newly drawn surrogate pairs."""
+        rows = int(rows)
+        if rows < 1:
+            raise ValueError("rows must be at least 1.")
+        prep = self._prep
+        rng = self._rng
+        dt, start, stop, span = prep.dt, prep.start, prep.stop, prep.span
+        out = np.empty(rows, dtype=np.float64)
+        if prep.method == "poisson":
+            params_1, params_2, n_est_1, n_est_2 = prep.params
+            mat1, counts1 = _renewal_chunk(rows, n_est_1, params_1, start, stop, rng)
+            mat2, counts2 = _renewal_chunk(rows, n_est_2, params_2, start, stop, rng)
+            _sttc_ragged_kernel(mat1, counts1, mat2, counts2, dt, start, stop, out)
+        elif prep.method == "isi_shuffle":
+            iei1, iei2 = prep.params
+            mat1 = _shuffle_chunk(rows, iei1, prep.t1[0], rng)
+            mat2 = _shuffle_chunk(rows, iei2, prep.t2[0], rng)
+            _sttc_rows_kernel(mat1, mat2, dt, start, stop, out)
+        elif prep.method == "circular_shift":
+            lo, hi, lo_i, hi_i = prep.params
+            if prep.was_int_2:
+                shifts = rng.integers(lo_i, hi_i + 1, size=rows).astype(np.float64)
+            else:
+                shifts = rng.uniform(lo, hi, size=rows)
+            mat2 = start + np.mod(prep.t2 - start + shifts[:, None], span)
+            mat2.sort(axis=1)
+            _sttc_shift_kernel(prep.t1, mat2, dt, start, stop, out)
+        elif prep.method == "jitter":
+            (window,) = prep.params
+            mat1 = _jitter_chunk(rows, prep.t1, start, span, window, rng)
+            mat2 = _jitter_chunk(rows, prep.t2, start, span, window, rng)
+            _sttc_rows_kernel(mat1, mat2, dt, start, stop, out)
+        else:  # pragma: no cover - _prepare_surrogates already rejects these
+            raise ValueError(f"Unknown method '{prep.method}'.")
+        return out
+
+
 def sttc_surrogate_dist(
     spk_times_1: np.ndarray,
     spk_times_2: np.ndarray,
@@ -817,8 +1105,11 @@ def sttc_surrogate_dist(
     - "circular_shift": train 1 is kept fixed, train 2 is rotated by a random
       shift in ``[min_shift, (stop - start) - min_shift]`` (``min_shift``
       defaults to dt). Preserves counts and IEIs exactly, the most conservative
-      option; only ``~span / min_shift`` distinct shifts exist. Integer spike
-      times receive integer shifts.
+      option. Integer spike times receive integer shifts, so about
+      ``span - 2 * min_shift + 1`` distinct surrogates exist on the sample
+      grid; float spike times admit a continuum of shifts. (Rotating the IEI
+      sequence instead of the time axis would be capped at ``n`` distinct
+      surrogates for a train with ``n`` spikes.) See ``surrogate_support``.
     - "jitter": both trains are displaced independently by uniform draws within
       ``jitter_window`` (default ``4 * dt``) with wrap-around on the window.
       Use a window of at least a few times ``dt``.
@@ -852,132 +1143,335 @@ def sttc_surrogate_dist(
     """
     if reps < 1:
         raise ValueError("reps must be at least 1.")
-    if dt <= 0:
-        raise ValueError("dt must be positive.")
-    if stop <= start:
-        raise ValueError("stop must be larger than start.")
-    was_int_2 = np.asarray(spk_times_2).dtype.kind in "iu"
-    t1 = np.sort(np.asarray(spk_times_1, dtype=np.float64).ravel())
-    t2 = np.sort(np.asarray(spk_times_2, dtype=np.float64).ravel())
-    if t1.size == 0 or t2.size == 0:
-        raise ValueError("Both spike trains must contain at least one spike.")
-    if t1[0] < start or t1[-1] > stop or t2[0] < start or t2[-1] > stop:
-        raise ValueError("Spike times must lie within [start, stop].")
+    prep = _prepare_surrogates(
+        spk_times_1,
+        spk_times_2,
+        dt,
+        start,
+        stop,
+        method,
+        refractory_1=refractory_1,
+        refractory_2=refractory_2,
+        gen_type=gen_type,
+        min_shift=min_shift,
+        jitter_window=jitter_window,
+    )
     rng = _as_generator(rng)
-    dt = float(dt)
-    start = float(start)
-    stop = float(stop)
-    span = stop - start
+    support = _support_from_prep(prep)
+    if reps > support:
+        _warn_limited_support(support, prep.method, "reps", reps)
+    chunk = int(min(reps, max(1, _TARGET_BYTES // _row_bytes(prep))))
+    stream = _SurrogateStream(prep, rng)
     dist = np.empty(reps, dtype=np.float64)
+    pos = 0
+    while pos < reps:
+        rows = min(chunk, reps - pos)
+        dist[pos : pos + rows] = stream.draw(rows)
+        pos += rows
+    return dist
 
-    if method == "poisson":
-        params = []
-        for times, refractory in ((t1, refractory_1), (t2, refractory_2)):
-            rate = times.size / span
-            if gen_type == "poisson":
-                if refractory is None:
-                    if times.size < 2:
-                        raise ValueError(
-                            "Auto-fitting the refractory period needs at least "
-                            "two spikes per train; pass refractory explicitly."
-                        )
-                    loc = float(np.min(np.diff(times)))
-                else:
-                    loc = float(refractory)
-                if loc < 0:
-                    raise ValueError("The refractory period cannot be negative.")
-                if loc >= 1.0 / rate:
-                    raise ValueError(
-                        f"The refractory period ({loc}) must be smaller than "
-                        f"1 / rate ({1.0 / rate}) to keep a positive scale."
-                    )
-                params.append(("shiftexp", loc, 1.0 / rate - loc))
-            elif gen_type == "lognormal":
-                if refractory is not None:
-                    raise ValueError(
-                        "Refractory is only supported for gen_type='poisson'."
-                    )
-                if times.size < 3:
-                    raise ValueError(
-                        "Lognormal rate matching needs at least three spikes "
-                        "per train."
-                    )
-                sigma = float(np.std(np.log(np.diff(times))))
-                params.append(("lognormal", -np.log(rate) - sigma**2 / 2, sigma))
-            else:
-                raise ValueError("gen_type must be 'poisson' or 'lognormal'.")
-        return _renewal_surrogate_dist(
-            t1.size, t2.size, params[0], params[1], dt, start, stop, reps, rng
-        )
 
-    if method == "isi_shuffle":
-        if t1.size < 2 or t2.size < 2:
-            raise ValueError("ISI shuffling needs at least two spikes per train.")
-        iei1 = np.diff(t1)
-        iei2 = np.diff(t2)
-        row_bytes = 24 * (t1.size + t2.size) + 256
-        chunk = int(min(reps, max(1, _TARGET_BYTES // row_bytes)))
-        pos = 0
-        while pos < reps:
-            rows = min(chunk, reps - pos)
-            mat1 = _shuffle_chunk(rows, iei1, t1[0], rng)
-            mat2 = _shuffle_chunk(rows, iei2, t2[0], rng)
-            _sttc_rows_kernel(mat1, mat2, dt, start, stop, dist[pos : pos + rows])
-            pos += rows
-        return dist
+class SttcSignificanceResult(NamedTuple):
+    """Result of ``sttc_significance``.
 
-    if method == "circular_shift":
-        if min_shift is None:
-            min_shift = dt
-        if min_shift < 0:
-            raise ValueError("min_shift cannot be negative.")
-        if span < 2 * min_shift:
-            raise ValueError(
-                "The analysis window is too short: circular shifts need "
-                "stop - start >= 2 * min_shift."
+    Attributes:
+        p_value (float): Conventional two-sided add-one Monte-Carlo p-value
+            (Phipson & Smyth 2010) computed from the drawn surrogates.
+        ci_low (float): Lower end of the confidence interval for the
+            exceedance probability of the smaller tail (the quantity the
+            decision is based on).
+        ci_high (float): Upper end of that interval.
+        decision (Literal["reject", "fail_to_reject", "inconclusive"]):
+            "reject" = significant at ``alpha``; "fail_to_reject" = both tails
+            certified above ``alpha / 2``; "inconclusive" = truncated at
+            ``max_reps`` without a certified decision.
+        reps (int): Number of surrogate pairs that were drawn.
+        tail (Literal["right", "left", "none"]): Which tail drove a "reject"
+            decision ("right" = surrogates at least as large as the
+            observation, "left" = at most as large; "none" otherwise).
+        surrogates (np.ndarray): The drawn surrogate STTC values
+            (length ``reps``).
+    """
+
+    p_value: float
+    ci_low: float
+    ci_high: float
+    decision: Literal["reject", "fail_to_reject", "inconclusive"]
+    reps: int
+    tail: Literal["right", "left", "none"]
+    surrogates: np.ndarray
+
+
+class _CSMTail:
+    """One tail of a CSM sequential Monte-Carlo test.
+
+    Implements the confidence sequence method of Ding, Gandy & Hahn (2020)
+    for a stream of exceedance indicators ``X_i = 1{surrogate_i is at least
+    as extreme as the observation}``, which are iid Bernoulli(p) with ``p``
+    the true tail probability. The stream is consumed until
+    ``tau = inf{n : (n + 1) b(n, alpha, S_n) <= eps}`` with
+    ``b(n, alpha, k) = C(n, k) alpha**k (1 - alpha)**(n - k)`` (Robbins 1970),
+    after which the tail is decided: "reject" if ``S_tau / tau < alpha`` (the
+    confidence sequence lies below ``alpha``, so ``p <= alpha``) and
+    "not_reject" otherwise. By Theorem 1 of Ding, Gandy & Hahn (2020) the
+    probability that this decision differs from the decision based on the
+    true tail probability is uniformly below ``eps``.
+
+    Attributes:
+        state (str): "running", "reject" or "not_reject".
+        tau_n, tau_s (int): Sample count and exceedance count at stopping.
+    """
+
+    def __init__(self, alpha: float, eps: float, min_reps: int = 1):
+        self.alpha = float(alpha)
+        self.log_eps = math.log(eps)
+        self.min_reps = int(min_reps)
+        self.n = 0
+        self.s = 0
+        self.state = "running"
+        self.tau_n = 0
+        self.tau_s = 0
+
+    def update(self, indicators: np.ndarray) -> str | None:
+        """Feed exceedance indicators; return the tail decision or None.
+
+        The decision is taken at the first sample where the CSM stopping rule
+        fires; later samples of the same chunk do not change it.
+        """
+        if self.state != "running" or indicators.size == 0:
+            return None
+        s = self.s + np.cumsum(np.asarray(indicators, dtype=np.int64))
+        n = self.n + np.arange(1, indicators.size + 1, dtype=np.int64)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            log_pmf = stats.binom.logpmf(s, n, self.alpha)
+            fires = (n >= self.min_reps) & (
+                np.log(n + 1.0) + log_pmf <= self.log_eps
             )
-        lo = float(min_shift)
-        hi = span - lo
-        row_bytes = 24 * t2.size + 256
-        chunk = int(min(reps, max(1, _TARGET_BYTES // row_bytes)))
-        pos = 0
-        while pos < reps:
-            rows = min(chunk, reps - pos)
-            if was_int_2:
-                lo_i = int(np.ceil(lo))
-                hi_i = int(np.floor(hi))
-                if lo_i > hi_i:
-                    raise ValueError(
-                        "The min_shift range contains no integer shift for "
-                        "integer spike times."
-                    )
-                shifts = rng.integers(lo_i, hi_i + 1, size=rows).astype(np.float64)
+        if not fires.any():
+            self.n = int(n[-1])
+            self.s = int(s[-1])
+            return None
+        idx = int(np.argmax(fires))
+        self.tau_n = int(n[idx])
+        self.tau_s = int(s[idx])
+        if self.tau_s < self.alpha * self.tau_n:
+            self.state = "reject"
+        else:
+            self.state = "not_reject"
+        return self.state
+
+
+def _csm_interval(n: int, s: int, eps: float) -> tuple[float, float]:
+    """Endpoints of the CSM confidence interval ``{p : (n + 1) b(n, p, s) > eps}``.
+
+    Robbins' (1970) confidence sequence for the true exceedance probability
+    ``p`` given ``s`` exceedances in ``n`` draws; each member ``I_n`` of the
+    sequence covers ``p`` with probability at least ``1 - eps``.
+    """
+    n = int(n)
+    s = int(s)
+    log_target = math.log(eps) - math.log(n + 1.0)
+
+    if s == 0:
+        return 0.0, 1.0 - math.exp(log_target / n)
+    if s == n:
+        return math.exp(log_target / n), 1.0
+
+    def log_b(p: float) -> float:
+        with np.errstate(all="ignore"):
+            value = float(stats.binom.logpmf(s, n, p))
+        return value if np.isfinite(value) else -np.inf
+
+    p0 = s / n
+    if log_b(p0) <= log_target:  # defensive; unreachable for 0 < s < n < inf
+        return 0.0, 1.0
+    lower, upper = 0.0, p0
+    for _ in range(100):  # lower root: log_b increases on (0, p0)
+        mid = 0.5 * (lower + upper)
+        if log_b(mid) < log_target:
+            lower = mid
+        else:
+            upper = mid
+    low = upper
+    lower, upper = p0, 1.0
+    for _ in range(100):  # upper root: log_b decreases on (p0, 1)
+        mid = 0.5 * (lower + upper)
+        if log_b(mid) > log_target:
+            lower = mid
+        else:
+            upper = mid
+    return low, lower
+
+
+def sttc_significance(
+    spk_times_1: np.ndarray,
+    spk_times_2: np.ndarray,
+    dt: float | int,
+    start: float | int,
+    stop: float | int,
+    method: Literal["poisson", "isi_shuffle", "circular_shift", "jitter"] = "circular_shift",
+    alpha: float = 0.05,
+    risk_eps: float = 0.05,
+    max_reps: int = 10_000,
+    min_reps: int = 100,
+    rng: int | np.random.Generator | None = None,
+    refractory_1: float | None = None,
+    refractory_2: float | None = None,
+    gen_type: Literal["poisson", "lognormal"] = "poisson",
+    min_shift: float | None = None,
+    jitter_window: float | None = None,
+    chunk_reps: int = 128,
+) -> SttcSignificanceResult:
+    """Sequential significance decision for an STTC pair with early stopping.
+
+    Draws surrogates one chunk at a time and stops as soon as the confidence
+    sequence method (CSM; Ding, Gandy & Hahn 2020, in the sequential
+    Monte-Carlo testing lineage of Besag & Clifford 1991) can certify the
+    two-sided decision at ``alpha``: "reject" once the exceedance probability
+    of the more extreme tail is certified below ``alpha / 2``, "fail_to_reject"
+    once both tails are certified above ``alpha / 2``, and "inconclusive" if
+    neither happens within ``max_reps`` draws (borderline pairs can run to the
+    cap; the expected stopping time diverges as the true p-value approaches
+    ``alpha``, which is why a cap is mandatory). Clear pairs typically need
+    tens to a few hundred draws instead of thousands.
+
+    This is a *decision* function: ``alpha`` is part of the contract and the
+    error guarantee applies to the returned ``decision`` only. When a reusable
+    null distribution is needed (post-hoc thresholds, z-scores, FDR over a
+    pair matrix), use ``sttc_surrogate_dist`` + ``surrogate_p_value`` instead.
+
+    Guarantee: the probability that ``decision`` differs from the decision
+    based on the true (exhaustive) p-value is uniformly below ``risk_eps``
+    (resampling risk; Theorem 1 of Ding, Gandy & Hahn 2020, split evenly
+    between the two tails and the two decision directions via the union
+    bound). Under a true null the unconditional false-"reject" rate is
+    approximately ``alpha``.
+
+
+    Args:
+        spk_times_1 (np.ndarray): Spike times of train 1 within ``[start, stop]``.
+        spk_times_2 (np.ndarray): Spike times of train 2 within ``[start, stop]``.
+        dt (float | int): Coincidence window of the STTC, in the same unit as
+            the spike times.
+        start (float | int): Start of the analysis window.
+        stop (float | int): End of the analysis window.
+        method (Literal["poisson", "isi_shuffle", "circular_shift", "jitter"], optional):
+            Null model for the surrogates; see ``sttc_surrogate_dist``.
+            "circular_shift" is the default because it preserves spike counts
+            and rate co-modulation. Defaults to "circular_shift".
+        alpha (float, optional): Significance threshold of the two-sided test.
+            Pre-registered: changing it requires re-running. Defaults to 0.05.
+        risk_eps (float, optional): Uniform bound on the resampling risk
+            (probability of a decision differing from the exhaustive one).
+            Defaults to 0.05.
+        max_reps (int, optional): Truncation point; "inconclusive" beyond it.
+            Defaults to 10000.
+        min_reps (int, optional): Draws accumulated before any decision is
+            checked (purely practical; the guarantee holds for any value).
+            Defaults to 100.
+        rng (int | np.random.Generator | None, optional): Seed or generator
+            for the surrogates. Defaults to None.
+        refractory_1 (float | None, optional): Refractory period of the
+            "poisson" null for train 1; None auto-fits the minimum IEI.
+            Defaults to None.
+        refractory_2 (float | None, optional): Refractory period of the
+            "poisson" null for train 2; None auto-fits the minimum IEI.
+            Defaults to None.
+        gen_type (Literal["poisson", "lognormal"], optional): IEI distribution
+            of the "poisson" null. Defaults to "poisson".
+        min_shift (float | None, optional): Smallest circular shift; None
+            defaults to dt. Defaults to None.
+        jitter_window (float | None, optional): Width of the jitter window;
+            None defaults to 4 * dt. Defaults to None.
+        chunk_reps (int, optional): Surrogates drawn per vectorized chunk;
+            larger values amortize overhead but delay stopping. Defaults to 128.
+
+    Returns:
+        SttcSignificanceResult: Named tuple with the add-one p-value of the
+        drawn surrogates, a confidence interval for the smaller-tail
+        exceedance probability, the certified decision, the number of draws,
+        the tail that drove a "reject" decision and the surrogates themselves.
+
+    Warns:
+        UserWarning: If ``max_reps`` exceeds the number of distinct
+        surrogates the null can produce (see ``surrogate_support``); the
+        exact two-sided p-value is then bounded below by ``2 / (support + 1)``.
+    """
+    if not 0.0 < alpha < 1.0:
+        raise ValueError("alpha must lie in (0, 1).")
+    if not 0.0 < risk_eps < 1.0:
+        raise ValueError("risk_eps must lie in (0, 1).")
+    if max_reps < 1:
+        raise ValueError("max_reps must be at least 1.")
+    if not 1 <= min_reps <= max_reps:
+        raise ValueError("min_reps must satisfy 1 <= min_reps <= max_reps.")
+    if chunk_reps < 1:
+        raise ValueError("chunk_reps must be at least 1.")
+    prep = _prepare_surrogates(
+        spk_times_1,
+        spk_times_2,
+        dt,
+        start,
+        stop,
+        method,
+        refractory_1=refractory_1,
+        refractory_2=refractory_2,
+        gen_type=gen_type,
+        min_shift=min_shift,
+        jitter_window=jitter_window,
+    )
+    observed = float(sttc(prep.t1, prep.t2, prep.dt, prep.start, prep.stop)[0])
+    support = _support_from_prep(prep)
+    if max_reps > support:
+        _warn_limited_support(support, method, "max_reps", max_reps)
+
+    alpha_tail = alpha / 2.0
+    eps_tail = risk_eps / 2.0
+    rng = _as_generator(rng)
+    stream = _SurrogateStream(prep, rng)
+    tail_right = _CSMTail(alpha_tail, eps_tail, min_reps)
+    tail_left = _CSMTail(alpha_tail, eps_tail, min_reps)
+    chunks: list[np.ndarray] = []
+    n_drawn = 0
+    decision = "inconclusive"
+    tail = "none"
+    while n_drawn < max_reps:
+        chunk = stream.draw(min(chunk_reps, max_reps - n_drawn))
+        chunks.append(chunk)
+        n_drawn += chunk.size
+        d_right = tail_right.update(chunk >= observed)
+        d_left = tail_left.update(chunk <= observed)
+        if d_right == "reject" or d_left == "reject":
+            decision = "reject"
+            if d_right == "reject" and (
+                d_left != "reject"
+                or tail_right.tau_s / tail_right.tau_n
+                <= tail_left.tau_s / tail_left.tau_n
+            ):
+                tail = "right"
             else:
-                shifts = rng.uniform(lo, hi, size=rows)
-            mat2 = start + np.mod(t2 - start + shifts[:, None], span)
-            mat2.sort(axis=1)
-            _sttc_shift_kernel(t1, mat2, dt, start, stop, dist[pos : pos + rows])
-            pos += rows
-        return dist
+                tail = "left"
+            break
+        if d_right == "not_reject" and d_left == "not_reject":
+            decision = "fail_to_reject"
+            break
 
-    if method == "jitter":
-        window = 4.0 * dt if jitter_window is None else float(jitter_window)
-        if window < 0:
-            raise ValueError("The jitter window cannot be negative.")
-        row_bytes = 24 * (t1.size + t2.size) + 256
-        chunk = int(min(reps, max(1, _TARGET_BYTES // row_bytes)))
-        pos = 0
-        while pos < reps:
-            rows = min(chunk, reps - pos)
-            mat1 = _jitter_chunk(rows, t1, start, span, window, rng)
-            mat2 = _jitter_chunk(rows, t2, start, span, window, rng)
-            _sttc_rows_kernel(mat1, mat2, dt, start, stop, dist[pos : pos + rows])
-            pos += rows
-        return dist
-
-    raise ValueError(
-        f"Unknown method '{method}'. Use 'poisson', 'isi_shuffle', "
-        "'circular_shift' or 'jitter'."
+    surrogates = (
+        np.concatenate(chunks) if chunks else np.empty(0, dtype=np.float64)
+    )
+    p_value = surrogate_p_value(observed, surrogates)
+    s_min = min(
+        int((surrogates >= observed).sum()), int((surrogates <= observed).sum())
+    )
+    ci_low, ci_high = _csm_interval(n_drawn, s_min, eps_tail)
+    return SttcSignificanceResult(
+        float(p_value),
+        float(ci_low),
+        float(ci_high),
+        decision,
+        int(n_drawn),
+        tail,
+        surrogates,
     )
 
 
