@@ -33,6 +33,11 @@ plotting = [
     "matplotlib",
 ]
 
+[tool.setuptools.packages.find]
+# Explicit: flat-layout auto-discovery breaks as soon as a non-package
+# top-level directory appears (e.g. roadmap/, docs/).
+include = ["invivosuite*"]
+
 [tool.setuptools.package-data]
 invivosuite = ["acq/bin/*.dll"]
 
