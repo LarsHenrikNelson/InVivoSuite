@@ -88,3 +88,43 @@ def test_set_file_window(synthetic_manager):
     assert manager.end == N_SAMPLES
     manager.set_start(N_SAMPLES // 2)
     assert manager.acq(0, acq_type="wideband").size == N_SAMPLES // 2
+
+
+def test_avg_acq_chunked_windowed(synthetic_manager):
+    """Regression: chunked `avg_acq` must match single-chunk output on a
+    windowed recording (the virtual reference used to be sliced with the
+    full window bounds and `self.start` was ignored for the raw read)."""
+    manager = synthetic_manager
+    manager.set_start(N_SAMPLES // 4)
+    single = manager.avg_acq("wideband", ref_type="cmr", chunk_size=N_SAMPLES)
+    chunked = manager.avg_acq("wideband", ref_type="cmr", chunk_size=997)
+    np.testing.assert_allclose(single, chunked, rtol=1e-12)
+    multi = manager.multichan_acq("wideband", ref_type="cmr", map_channel=False)
+    np.testing.assert_allclose(single, multi.mean(axis=0), rtol=1e-12)
+
+
+def test_avg_acq_default_chunk_size(synthetic_manager):
+    # chunk_size=0 previously crashed (range step 0); it now means one chunk
+    # over the analysis window.
+    out = synthetic_manager.avg_acq("wideband", ref_type="none", chunk_size=0)
+    assert out.shape == (N_SAMPLES,)
+
+
+def test_readonly_recording_analysis(synthetic_manager):
+    """Pure reads must work on a read-only file (the store opens reads in
+    "r" mode, so recordings on read-only media can be analyzed)."""
+    import os
+    import stat
+
+    from invivosuite.acq import SpkLFPManager
+
+    path = synthetic_manager.file_path
+    os.chmod(path, stat.S_IREAD)
+    try:
+        reader = SpkLFPManager(path)
+        wideband = reader.acq(0, "wideband", ref_type="none")
+        assert wideband.shape == (N_SAMPLES,)
+        lfp = reader.acq(7, "lfp", ref_type="none", map_channel=False)
+        assert lfp.shape == (N_SAMPLES // 40,)
+    finally:
+        os.chmod(path, stat.S_IWRITE)
