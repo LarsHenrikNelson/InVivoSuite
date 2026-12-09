@@ -17,12 +17,28 @@ It intentionally avoids `neo`/`quantities` unit arrays — everything is plain N
 - `invivosuite/acq/` — the manager/data-access layer, organized as an
   inheritance hierarchy (the manager classes are no longer base-less mixins of a
   composed class — see git history around the "analysis classes separate" refactor):
-  - `acq_manager.py` — `AcqManager`, the **base class**: HDF5 file creation and
-    plumbing (`set/get_file_*`, `set/get_grp_*`), `acq`/`multichan_acq`/`avg_acq`,
-    `set_filter`, `compute_virtual_ref`, channel maps, probes, analysis window.
+  - `acq_manager.py` — `AcqManager`, the **session/base class**: extraction
+    orchestration over a pluggable store — `acq`/`multichan_acq`/`avg_acq`
+    (window resolution → scaling → referencing → filter → downsample),
+    `set_filter`, `compute_virtual_ref`, channel maps, probes, analysis
+    window. Contains no format code; all persistence goes through
+    `self.store`/`self.state` (`AcqManager.from_store` injects a backend).
+  - `acq/store/` — the **only** format-aware code. `base.py` defines the
+    `RecordingStore` (raw reads, scaling metadata, probes, reference traces)
+    and `AnalysisState` (settings/results persistence) contracts — their
+    docstrings are the implementation guide for new backends (NWB).
+    `hdf5_store.py` implements both for the homebrew format (recording and
+    state share one file, as historically); `memory.py` is a pure-NumPy store
+    for the contract tests; `yaml_store.py` is a human-readable sidecar
+    (`<recording>.invivo.yaml`) for all analysis settings — opt in with
+    `state="yaml"`. The generic `get/set_file_*`/`get/set_grp_*` escape
+    hatches live on `HDF5Store`, with deprecation shims on `AcqManager`.
+  - `sorting.py` — format-neutral `SpkData` container + `KilosortLoader`
+    (NWB `Units` loader lands with NWB support, see `roadmap/nwb-support.md`).
   - `spike_manager.py` — `SpkManager(AcqManager)`: loads Kilosort outputs from a KS directory
     (`spike_times.npy`, `spike_clusters.npy`, `spike_templates.npy`, `templates.npy`,
-    `amplitudes.npy`; `accepted_units.npy` and `celltype.csv` auto-created).
+    `amplitudes.npy`; `accepted_units.npy` and `celltype.csv` auto-created) via
+    `sorting.KilosortLoader` into a `SpkData` container.
   - `lfp_manager.py` — `LFPManager(AcqManager)`: spectral settings (`set_cwt`,
     `set_welch`, ...) and LFP analyses. Settings are stored as HDF5 group attrs
     and read back with `get_spectral_settings`.
@@ -87,13 +103,24 @@ It intentionally avoids `neo`/`quantities` unit arrays — everything is plain N
   classes can be exercised without real data (`synthetic_manager` is a
   `SpkLFPManager` — the full stack; `synthetic_path` uses the base `AcqManager`
   to build files). Reuse these fixtures rather than mocking HDF5.
+- `tests/test_store_contract.py` runs the same analysis battery on an
+  `InMemoryStore` (via `AcqManager.from_store`) and the HDF5 fixture and
+  requires identical results — the proof that the analysis layer is
+  format-agnostic. Extend it when adding manager features.
+- `tests/test_store_isolation.py` bans `h5py`/`pynwb` imports and homebrew
+  schema names outside `invivosuite/acq/store/` — keep it green.
 - Add regression tests alongside bug fixes (e.g. `tests/test_filters.py` guards the
   IIR-notch coefficient order).
 
 ## Known gotchas (verify before assuming)
 
-- `set_filter` stores `None` as the string `"None"` in HDF5 attrs; `get_filter`
-  converts back — round-trip only through those helpers.
+- `set_filter` stores `None` as the string `"None"` in HDF5 attrs (and spectral
+  settings use `"none"`); the sentinel encode/decode now lives inside the HDF5
+  backend's namespace accessors — round-trip only through `set_filter`/
+  `get_filter` and `set/get_spectral_settings`. The YAML state backend
+  (`state="yaml"`) stores `None` natively and needs no sentinels.
+- Pure reads open files in `"r"` mode, so read-only recordings (backups,
+  shared/DANDI NWB-style files) can be analyzed; writes still use `"r+"`.
 - `iirnotch_zero` is zero-phase (`filtfilt`); `iirnotch` is one-pass; both expect
   `signal.iirnotch(freq, q, fs)` return order `(b, a)`.
 - The old, partially-broken vendored CSD code was replaced by the vectorized port —
@@ -115,4 +142,5 @@ It intentionally avoids `neo`/`quantities` unit arrays — everything is plain N
 
 ## Roadmap
 
-See `ROADMAP.md` for in-flight projects and acceptance criteria per task.
+Work is tracked one project per file under `roadmap/` (index and status
+table: `ROADMAP.md`); AGENTS.md itself only holds slow-changing invariants.
