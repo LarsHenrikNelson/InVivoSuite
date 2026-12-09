@@ -20,6 +20,7 @@ dependencies = [
     "pyfcwt>=0.1.1",
     "pyFFTW",
     "PyWavelets",
+    "pyyaml",
     "scikit-learn",
     "scipy",
     "Send2Trash",

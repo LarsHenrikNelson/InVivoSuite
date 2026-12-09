@@ -29,7 +29,7 @@ from ..functions.filter_functions import (
     iirnotch_zero,
 )
 from ..functions.signal_functions import envelopes_idx, whitening_matrix
-from .store import HDF5Store
+from .store import HDF5Store, YamlState
 from .store.base import AnalysisState, RecordingStore
 
 RefType = Literal["cmr", "car", "none"]
@@ -41,18 +41,40 @@ class AcqManager:
     filters = Filters
     windows = Windows
 
-    def __init__(self, file_path: str | Path):
+    def __init__(
+        self,
+        file_path: str | Path,
+        state: AnalysisState | Literal["hdf5", "yaml"] | None = None,
+    ):
         """Bind the manager to a homebrew HDF5 recording.
 
         Args:
             file_path: Path to the recording file.
+            state: Analysis-state backend. ``"hdf5"`` (default) keeps
+                settings inside the recording file (historical behavior);
+                ``"yaml"`` uses a human-readable sidecar
+                ``<recording>.invivo.yaml``, adopting legacy in-file settings
+                on first open; or pass any `AnalysisState` instance.
         """
         self.file_path = file_path
         self.store: RecordingStore = HDF5Store(file_path)
-        # The HDF5 backend keeps recording and analysis state in one file;
-        # other backends may split the two contracts into separate objects.
-        self.state: AnalysisState = self.store
-        self.callback = print
+        if state is None or state == "hdf5":
+            # The HDF5 backend keeps recording and analysis state in one
+            # file; other backends split the two contracts.
+            self.state: AnalysisState = self.store
+        elif state == "yaml":
+            yaml_state = YamlState(Path(file_path).with_suffix(".invivo.yaml"))
+            if not yaml_state.exists() and Path(file_path).exists():
+                # One-time adoption: copy the legacy in-file settings into
+                # the YAML so switching backends never loses the record.
+                yaml_state.adopt_from(self.store)
+            self.state = yaml_state
+        elif isinstance(state, AnalysisState):
+            self.state = state
+        else:
+            raise ValueError(
+                "state must be None, 'hdf5', 'yaml', or an AnalysisState instance."
+            )
         self.callback = print
 
     @classmethod
@@ -661,6 +683,10 @@ class AcqManager:
             identifier=identifier,
             ai=ai,
         )
+        if self.state is not self.store:
+            # Sidecar state backends cannot see the recording file's window
+            # attribute; mirror it so manager.start/end resolve from state.
+            self.state.set_window(*self.store.get_window())
 
     def get_groups(self):
         """Deprecated: list root groups via the HDF5 backend."""
