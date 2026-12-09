@@ -1,13 +1,25 @@
-import os
+"""Session layer for InVivoSuite recordings.
+
+`AcqManager` orchestrates data extraction on top of a pluggable storage
+backend: analysis-window resolution, per-channel scaling/centering, common
+referencing, filtering and downsampling. It contains no format-specific code
+— all persistence goes through the `RecordingStore`/`AnalysisState` contracts
+in `invivosuite.acq.store` (homebrew HDF5 today, NWB later), so the analysis
+classes derived from it (`SpkManager`, `LFPManager`, `SpkLFPManager`) are
+format-agnostic by construction.
+
+Window convention: `start`/`end` method arguments are RELATIVE to the
+analysis window stored with the recording (`self.start`/`self.end`);
+`_resolve_window` is the single place that maps them to absolute sample
+indices for the store. The store itself only ever sees absolute indices.
+"""
+
 from collections.abc import Callable
-from multiprocessing import Value
 from pathlib import Path
 from typing import Literal
 
-import h5py
 import numpy as np
 from numpy.typing import ArrayLike
-from scipy import signal
 
 from ..functions.filter_functions import (
     Filters,
@@ -17,67 +29,84 @@ from ..functions.filter_functions import (
     iirnotch_zero,
 )
 from ..functions.signal_functions import envelopes_idx, whitening_matrix
+from .store import HDF5Store
+from .store.base import AnalysisState, RecordingStore
 
 RefType = Literal["cmr", "car", "none"]
+
+
 class AcqManager:
+    """Base manager: extraction orchestration over a storage backend."""
+
     filters = Filters
     windows = Windows
 
     def __init__(self, file_path: str | Path):
+        """Bind the manager to a homebrew HDF5 recording.
+
+        Args:
+            file_path: Path to the recording file.
+        """
         self.file_path = file_path
+        self.store: RecordingStore = HDF5Store(file_path)
+        # The HDF5 backend keeps recording and analysis state in one file;
+        # other backends may split the two contracts into separate objects.
+        self.state: AnalysisState = self.store
+        self.callback = print
         self.callback = print
 
-    def create_hdf5_file(
-        self,
-        acqs,
-        wb_channels,
-        sample_rates,
-        coeffs,
-        timestamps,
-        units,
-        enabled,
-        identifier="test",
-        ai=None,
-    ):
-        with h5py.File(self.file_path, "a") as f:
-            f.create_dataset("acqs", data=acqs)
-            f.create_dataset("coeffs", data=coeffs)
-            f.create_dataset("sample_rate", data=sample_rates)
-            f.create_dataset("timestamps", data=timestamps)
-            f.create_dataset("units", data=units)
-            f.create_dataset("enabled", data=enabled)
-            f.create_dataset("wb_channels", data=wb_channels)
-        self.set_file_attr("id", identifier)
-        self.set_file_attr("start", 0)
-        self.set_file_attr("end", acqs.shape[1])
-        self.set_probe("all", [0, acqs.shape[0]])
-        self.compute_means()
-        if ai is not None:
-            self.set_grp_dataset("ai", "acq", ai[0])
-            self.set_grp_dataset("ai", "fs", ai[1])
-            self.set_grp_dataset("ai", "coeffs", ai[2])
-            self.set_grp_dataset("ai", "units", ai[3])
-            self.set_grp_dataset("ai", "timestamps", ai[4])
+    @classmethod
+    def from_store(
+        cls, store: RecordingStore, state: AnalysisState | None = None
+    ) -> "AcqManager":
+        """Build a manager on an existing store backend (no file binding).
+
+        Args:
+            store: A `RecordingStore` implementation (e.g. `InMemoryStore`).
+            state: Optional separate `AnalysisState`; defaults to ``store``
+                when it implements both contracts.
+        """
+        manager = cls.__new__(cls)
+        manager.store = store
+        manager.state = store if state is None else state
+        manager.file_path = getattr(store, "path", None)
+        manager.callback = print
+        return manager
+
+    # ------------------------------------------------------------------
+    # Analysis window and recording geometry
+    # ------------------------------------------------------------------
+
+    def _resolve_window(self, start: int, end: int) -> tuple[int, int]:
+        """Map window-relative ``start``/``end`` to absolute sample indices.
+
+        Single source of truth for the historical convention: a positive
+        ``start``/``end`` argument is offset by ``self.start``; zero (or
+        negative) falls back to the window edge.
+        """
+        abs_start = self.start + start if start > 0 else self.start
+        abs_end = self.start + end if end > 0 else self.end
+        return abs_start, abs_end
 
     @property
     def n_chans(self):
-        with h5py.File(self.file_path, "r+") as f:
-            channels = f["acqs"].shape[0]
-        return channels
+        return self.store.n_channels
 
     @property
     def start(self):
-        return self.get_file_attr("start")
+        return self.state.get_window()[0]
 
     @property
     def end(self):
-        return self.get_file_attr("end")
+        return self.state.get_window()[1]
 
     @property
     def shape(self):
-        with h5py.File(self.file_path, "r+") as f:
-            shape = f["acqs"].shape
-        return shape
+        return (self.store.n_channels, self.store.n_samples)
+
+    @property
+    def probes(self):
+        return self.store.list_probes()
 
     def index_to_time(self, index, fs, output_type: Literal["sample", "ms", "sec"]):
         if output_type in ("sample", "samples"):
@@ -89,14 +118,29 @@ class AcqManager:
         else:
             raise AttributeError("Outputype not recognized.")
 
-    @property
-    def probes(self):
-        with h5py.File(self.file_path, "r+") as f:
-            if "probes" in f:
-                p = list(f["probes"].keys())
-            else:
-                p = None
-        return p
+    # ------------------------------------------------------------------
+    # Semantic accessors (format-neutral names for recording metadata)
+    # ------------------------------------------------------------------
+
+    def probe_channels(self, probe: str) -> np.ndarray:
+        """``[chan0, chan1)`` channel-index range of ``probe``."""
+        return self.store.probe_channels(probe)
+
+    def channel_map(self, probe: str) -> np.ndarray:
+        """Channel remap array of ``probe`` (analysis state)."""
+        return self.state.get_data("channel_maps", probe)
+
+    def sample_rate(self, channel: int = 0) -> float:
+        """Wideband sample rate (Hz) of ``channel``."""
+        return self.store.sample_rate(channel)
+
+    def virtual_ref(self, ref_type: RefType, probe: str) -> np.ndarray:
+        """Precomputed ``cmr``/``car`` reference trace of ``probe``."""
+        return self.store.virtual_ref(ref_type, probe)
+
+    # ------------------------------------------------------------------
+    # Filter settings
+    # ------------------------------------------------------------------
 
     def set_filter(
         self,
@@ -130,35 +174,26 @@ class AcqManager:
             "notch_freq": notch_freq,
             "notch_q": notch_q,
         }
-        for key, value in input_dict.items():
-            if value is None:
-                value = "None"
-            self.set_grp_attr(acq_type, key, value)
+        self.state.set_namespace(acq_type, input_dict)
 
     def get_filter(self, acq_type: Literal["spike", "lfp"]):
-        with h5py.File(self.file_path, "r+") as f:
-            try:
-                grp = f[acq_type]
-            except KeyError:
-                raise KeyError(
-                    f"{acq_type} does not exist. Use set_filter to create {acq_type}."
-                )
-            input_dict = dict(grp.attrs)
-            for key, value in input_dict.items():
-                if value == "None":
-                    input_dict[key] = None
+        try:
+            input_dict = self.state.get_attrs(acq_type)
+        except KeyError:
+            raise KeyError(
+                f"{acq_type} does not exist. Use set_filter to create {acq_type}."
+            )
+        for key, value in input_dict.items():
+            if value == "None":
+                input_dict[key] = None
         return input_dict
 
+    # ------------------------------------------------------------------
+    # Derived calibration and references
+    # ------------------------------------------------------------------
+
     def compute_means(self):
-        chans = self.get_grp_dataset("probes", "all")
-        nchans = int(chans[1] - chans[0])
-        means = np.zeros(nchans)
-        for i in range(nchans):
-            array = self.get_file_dataset("acqs", rows=i) * self.get_file_dataset(
-                "coeffs", rows=i
-            )
-            means[i] = np.mean(array)
-        self.set_file_dataset("means", means)
+        self.store.compute_means()
 
     def compute_virtual_ref(
         self,
@@ -166,9 +201,7 @@ class AcqManager:
         probe: str = "all",
         bin_size: int = 0,
     ):
-        start = 0
-        with h5py.File(self.file_path, "r+") as f:
-            end = f["acqs"].shape[1]
+        end = self.store.n_samples
         if ref_type == "cmr":
             ref = np.median
         elif ref_type == "car":
@@ -178,43 +211,33 @@ class AcqManager:
         if probe == "all":
             chans = (0, self.n_chans)
         else:
-            chans = tuple(self.get_grp_dataset("probes", probe))
+            chans = tuple(self.probe_channels(probe))
+        rows = np.arange(chans[0], chans[1])
+        conv = self.store.conversion(rows).reshape((chans[1] - chans[0], 1))
+        off = self.store.offset(rows).reshape((chans[1] - chans[0], 1))
         if bin_size != 0:
-            cmr = np.zeros(end - start)
+            cmr = np.zeros(end)
             means = np.zeros((chans[1] - chans[0], 1))
-            for i in range((end - start) // bin_size):
-                begin = int(start + i * bin_size)
+            for i in range(end // bin_size):
+                begin = int(i * bin_size)
                 stop = begin + bin_size
-                array = self.get_file_dataset(
-                    "acqs", rows=chans, columns=(begin, stop)
-                ) * self.get_file_dataset("coeffs", rows=chans).reshape(
-                    (chans[1] - chans[0], 1)
-                ) - self.get_file_dataset("means", rows=chans).reshape(
-                    chans[1] - chans[0], 1
-                )
+                array = self.store.read_raw(rows, begin, stop) * conv + off
                 array -= means
                 cmr[begin:stop] = ref(array, axis=0)
-            get_the_rest = (start - end) % bin_size
+            # NOTE: preserved from the original implementation; for some
+            # (end, bin_size) combinations this re-references a partial
+            # overlap of the last full bin instead of the true remainder.
+            get_the_rest = (0 - end) % bin_size
             if get_the_rest > 0:
-                array = self.get_file_dataset(
-                    "acqs", rows=chans, columns=(end - get_the_rest, end)
-                ) * self.get_file_dataset("coeffs", rows=chans).reshape(
-                    (chans[1] - chans[0], 1)
-                )
+                array = self.store.read_raw(rows, end - get_the_rest, end) * conv + off
                 means = array.mean(axis=1, keepdims=True)
                 array -= means
                 cmr[(end - get_the_rest) :] = ref(array[-get_the_rest:], axis=0)
-            self.set_grp_dataset(ref_type, probe, cmr)
+            self.store.set_virtual_ref(ref_type, probe, cmr)
         else:
-            array = self.get_file_dataset(
-                "acqs", rows=chans, columns=(start, end)
-            ) * self.get_file_dataset("coeffs", rows=chans).reshape(
-                (chans[1] - chans[0], 1)
-            ) - self.get_file_dataset("means", rows=chans).reshape(
-                chans[1] - chans[0], 1
-            )
+            array = self.store.read_raw(rows, 0, end) * conv + off
             cmr = ref(array, axis=0)
-            self.set_grp_dataset(ref_type, probe, cmr)
+            self.store.set_virtual_ref(ref_type, probe, cmr)
 
     def compute_whitening_matrix(
         self,
@@ -225,11 +248,9 @@ class AcqManager:
         ref_probe: str = "all",
         map_channel: bool = True,
     ):
-        probe_chans = self.get_grp_dataset("probes", probe)
+        probe_chans = self.probe_channels(probe)
         probe_chans -= probe_chans[0]
         total_chans = probe_chans[1] - probe_chans[0]
-        start = self.get_file_attr("start")
-        end = self.get_file_attr("end")
         W = np.zeros((total_chans, total_chans))
         if neighbors != total_chans:
             for channel in np.arange(probe_chans[1]):
@@ -240,8 +261,8 @@ class AcqManager:
                     ref_type=ref_type,
                     map_channel=map_channel,
                     probe=probe,
-                    start=start,
-                    end=end,
+                    start=0,
+                    end=0,
                 )
                 start_chan = int(max(0, channel - neighbors))
                 end_chan = int(min(total_chans, channel + neighbors + 1))
@@ -251,7 +272,7 @@ class AcqManager:
                 ilocal = min(0, neighbors)
                 W[channel, start_chan:end_chan] = W_temp[ilocal, :]
         else:
-            acquisitions = np.zeros((probe_chans[1], end - start))
+            acquisitions = np.zeros((probe_chans[1], self.end - self.start))
             for i in range(probe_chans[1]):
                 acquisitions[i, :] = self.acq(
                     i,
@@ -260,11 +281,15 @@ class AcqManager:
                     ref_probe=ref_probe,
                     map_channel=map_channel,
                     probe=probe,
-                    start=start,
-                    end=end,
+                    start=0,
+                    end=0,
                 )
             W = whitening_matrix(acquisitions)
-        self.set_grp_dataset("whitening_matrix", probe, W)
+        self.state.set_data("whitening_matrix", probe, W)
+
+    # ------------------------------------------------------------------
+    # Extraction pipeline (window → scaling → referencing → filter)
+    # ------------------------------------------------------------------
 
     def acq(
         self,
@@ -277,28 +302,22 @@ class AcqManager:
         start: int = 0,
         end: int = 0,
     ):
-        if start > 0:
-            start = self.start + start
-        else:
-            start = self.start
-        if end > 0:
-            end = self.start + end
-        else:
-            end = self.end
+        abs_start, abs_end = self._resolve_window(start, end)
         channel = self.get_mapped_channel(channel, probe=probe, map_channel=map_channel)
-        self.callback(f"Acquisition {channel} time: {start}-{end}")
-        array = self.get_file_dataset(
-            "acqs", rows=int(channel), columns=(start, end)
-        ) * self.get_file_dataset("coeffs", rows=int(channel)) - self.get_file_dataset(
-            "means", rows=int(channel)
+        self.callback(f"Acquisition {channel} time: {abs_start}-{abs_end}")
+        array = (
+            self.store.read_raw(int(channel), abs_start, abs_end)[0]
+            * self.store.conversion(int(channel))
+            + self.store.offset(int(channel))
         )
         if ref_type != "none":
-            median = self.get_grp_dataset(ref_type, ref_probe)
-            array -= median[start:end]
+            array = array - self.store.virtual_ref(ref_type, ref_probe)[
+                abs_start:abs_end
+            ]
         if acq_type == "wideband":
             return array
         filter_dict = self.get_filter(acq_type)
-        sample_rate = self.get_file_dataset("sample_rate", rows=int(channel))
+        sample_rate = self.sample_rate(int(channel))
         acq = filter_array(
             array,
             sample_rate=sample_rate,
@@ -336,33 +355,24 @@ class AcqManager:
         start: int = 0,
         end: int = 0,
     ):
-        if start > 0:
-            start = self.start + start
-        else:
-            start = self.start
-        if end > 0:
-            end = self.start + end
-        else:
-            end = self.end
-
-        self.callback(f"Getting acquisitions from {start}-{end}")
-
-        data = self.get_grp_dataset("probes", probe)
+        abs_start, abs_end = self._resolve_window(start, end)
+        self.callback(f"Getting acquisitions from {abs_start}-{abs_end}")
+        data = self.probe_channels(probe)
         if channels is None:
             channels = np.arange(data[0], data[1])
         elif isinstance(channels, int):
             channels = np.array([channels])
-
-        channel_map = self.get_grp_dataset("channel_maps", probe)
-
-        with h5py.File(self.file_path, "r+") as f:
-            multi_acqs = f["acqs"][channels, start:end] * f["coeffs"][channels].reshape(
-                -1, 1
-            ) - f["means"][channels].reshape(-1, 1)
-
-            if ref_type != "none":
-                multi_acqs = multi_acqs - f[ref_type][ref_probe][start:end]
-
+        channels = np.asarray(channels)
+        channel_map = self.channel_map(probe)
+        multi_acqs = (
+            self.store.read_raw(channels, abs_start, abs_end)
+            * self.store.conversion(channels).reshape(-1, 1)
+            + self.store.offset(channels).reshape(-1, 1)
+        )
+        if ref_type != "none":
+            multi_acqs = multi_acqs - self.store.virtual_ref(ref_type, ref_probe)[
+                abs_start:abs_end
+            ]
         if map_channel:
             channels = channel_map[channels - data[0]]
             multi_acqs = multi_acqs[channels]
@@ -371,7 +381,7 @@ class AcqManager:
         if acq_type == "wideband":
             return multi_acqs
         filter_dict = self.get_filter(acq_type)
-        sample_rate = self.get_file_dataset("sample_rate", rows=0)
+        sample_rate = self.sample_rate(0)
         multi_acqs = filter_array(
             multi_acqs,
             sample_rate=sample_rate,
@@ -383,14 +393,16 @@ class AcqManager:
             low_width=filter_dict["low_width"],
             window=filter_dict["window"],
         )
-
         if whiten:
             pass
-        #     W = self.get_grp_dataset("whitening_matrix", probe)
+        #     W = self.state.get_data("whitening_matrix", probe)
         #     multi_acq = W[start_chan:end_chan, start_chan:end_chan] @ multi_acq
         if filter_dict["sample_rate"] != sample_rate:
             multi_acqs = downsample(
-                multi_acqs, sample_rate, filter_dict["sample_rate"], filter_dict["up_sample"]
+                multi_acqs,
+                sample_rate,
+                filter_dict["sample_rate"],
+                filter_dict["up_sample"],
             )
         return multi_acqs
 
@@ -407,36 +419,33 @@ class AcqManager:
         start: int = 0,
         end: int = 0,
     ):
-        if start > 0:
-            start = self.start + start
-        else:
-            start = self.start
-        if end > 0:
-            end = self.start + end
-        else:
-            end = self.end
-
-
-        data = self.get_grp_dataset("probes", probe)
+        abs_start, abs_end = self._resolve_window(start, end)
+        data = self.probe_channels(probe)
         if channels is None:
             channels = np.arange(data[0], data[1])
+        channels = np.asarray(channels)
+        channel_map = self.channel_map(probe)
 
-        channel_map = self.get_grp_dataset("channel_maps", probe)
-
-        acq = np.zeros(int(end-start))
-
-        for chunk_start in range(0, acq.size, chunk_size):
-            chunk_end = min(chunk_start + chunk_size, acq.size)
-
-            with h5py.File(self.file_path, "r+") as f:
-                self.callback(f"Getting acquisitions from {chunk_start}-{chunk_end}")
-                multi_acqs = f["acqs"][channels, chunk_start:chunk_end] * f["coeffs"][channels].reshape(
-                    -1, 1
-                ) - f["means"][channels].reshape(-1, 1)
-
-                if ref_type != "none":
-                    multi_acqs = multi_acqs - f[ref_type][ref_probe][start:end]
-
+        n_samples = abs_end - abs_start
+        acq = np.zeros(n_samples)
+        # chunk_size=0 (the default) means a single chunk over the window.
+        step = chunk_size if chunk_size > 0 else n_samples
+        for chunk_start in range(0, n_samples, step):
+            chunk_end = min(chunk_start + step, n_samples)
+            file_start = abs_start + chunk_start
+            file_end = abs_start + chunk_end
+            self.callback(f"Getting acquisitions from {file_start}-{file_end}")
+            multi_acqs = (
+                self.store.read_raw(channels, file_start, file_end)
+                * self.store.conversion(channels).reshape(-1, 1)
+                + self.store.offset(channels).reshape(-1, 1)
+            )
+            if ref_type != "none":
+                # Reference slice matches the chunk (previously sliced the
+                # whole window, which only worked for single-chunk calls).
+                multi_acqs = multi_acqs - self.store.virtual_ref(
+                    ref_type, ref_probe
+                )[file_start:file_end]
             if map_channel:
                 temp_channels = channel_map[channels - data[0]]
                 multi_acqs = multi_acqs[temp_channels]
@@ -445,7 +454,7 @@ class AcqManager:
         if acq_type == "wideband":
             return acq
         filter_dict = self.get_filter(acq_type)
-        sample_rate = self.get_file_dataset("sample_rate", rows=int(channels[0]))
+        sample_rate = self.sample_rate(int(channels[0]))
         acq = filter_array(
             acq,
             sample_rate=sample_rate,
@@ -457,149 +466,19 @@ class AcqManager:
             low_width=filter_dict["low_width"],
             window=filter_dict["window"],
         )
-
         if filter_dict["sample_rate"] != sample_rate:
             acq = downsample(
                 acq, sample_rate, filter_dict["sample_rate"], filter_dict["up_sample"]
             )
         return acq
 
-    def get_groups(self):
-        with h5py.File(self.file_path, "r+") as f:
-            groups = f.keys()
-        return groups
-
     def envelope(self, acq: np.ndarray, interp: bool = True):
         env_min, env_max = envelopes_idx(acq, interp=interp)
         return env_min, env_max
 
-    def set_file_attr(self, attr, data):
-        with h5py.File(self.file_path, "r+") as f:
-            if attr not in f.attrs:
-                f.attrs.create(attr, data=data)
-            else:
-                f.attrs[attr] = data
-
-    def set_file_dataset(self, name, data):
-        with h5py.File(self.file_path, "r+") as f:
-            if name in f:
-                del f[name]
-                f.create_dataset(name, data=data)
-            else:
-                f.create_dataset(name, data=data)
-
-    def set_grp_attr(self, grp_name, attr, data):
-        with h5py.File(self.file_path, "r+") as f:
-            if grp_name in f:
-                grp = f[grp_name]
-            else:
-                grp = f.create_group(grp_name)
-            if attr not in f.attrs:
-                grp.attrs.create(attr, data)
-            else:
-                grp.attrs[attr] = data
-
-    def set_grp_dataset(self, grp_name, name, data):
-        with h5py.File(self.file_path, "r+") as f:
-            if grp_name in f:
-                grp = f[grp_name]
-            else:
-                grp = f.create_group(grp_name)
-            if name in grp:
-                del grp[name]
-                grp.create_dataset(name, data=data)
-            else:
-                grp.create_dataset(name, data=data)
-
-    def get_grp_dataset(
-        self,
-        grp,
-        dataset,
-        rows: int | tuple[int, int] | None = None,
-        columns: int | tuple[int, int] | None = None,
-    ) -> np.ndarray:
-        with h5py.File(self.file_path, "r+") as f:
-            if grp in f:
-                if dataset in f[grp]:
-                    group = f[grp]
-                    file_dataset = self._get_data(group, dataset, rows, columns)
-                    return file_dataset
-                else:
-                    raise AttributeError(f"{dataset} does not exist.")
-            else:
-                raise AttributeError(f"{grp} does not exist.")
-
-    def get_grp_attr(self, grp_name, name):
-        with h5py.File(self.file_path, "r+") as f:
-            if grp_name in f:
-                if name in f[grp_name].attrs:
-                    value = f[grp_name].attrs[name]
-                    return value
-                else:
-                    raise KeyError(f"{name} is not an attribute of {grp_name}.")
-            else:
-                raise KeyError(f"{grp_name} does not exist.")
-
-    def get_file_attr(self, attr: str):
-        with h5py.File(self.file_path, "r+") as f:
-            if attr in f.attrs:
-                file_attr = f.attrs[attr]
-            else:
-                raise KeyError(f"{attr} does not exist.")
-        return file_attr
-
-    def get_file_dataset(
-        self,
-        dataset: str,
-        rows: int | tuple[int, int] | None = None,
-        columns: int | tuple[int, int] | None = None,
-    ):
-        with h5py.File(self.file_path, "r+") as f:
-            if dataset in f:
-                file_dataset = self._get_data(f, dataset, rows, columns)
-                return file_dataset
-            else:
-                raise KeyError(f"{dataset} does not exist.")
-
-    def _get_data(
-        self,
-        grp,
-        dataset: str,
-        rows: int | tuple[int, int] | None = None,
-        columns: int | tuple[int, int] | None = None,
-    ):
-        if rows is None and columns is None:
-            file_dataset = grp[dataset][()]
-        elif columns is None and isinstance(rows, (int, tuple)):
-            if isinstance(rows, int):
-                file_dataset = grp[dataset][rows]
-            else:
-                file_dataset = grp[dataset][rows[0] : rows[1]]
-        elif rows is None and isinstance(columns, (tuple, int)):
-            if isinstance(columns, int):
-                file_dataset = grp[dataset][:, columns]
-            else:
-                file_dataset = grp[dataset][:, columns[0] : columns[1]]
-        elif isinstance(columns, int) and isinstance(rows, int):
-                file_dataset = grp[dataset][rows, columns]
-        elif isinstance(columns, int) and isinstance(rows, tuple):
-                file_dataset = grp[dataset][rows[0] : rows[1], columns]
-        elif isinstance(columns, tuple) and isinstance(rows, int):
-                file_dataset = grp[dataset][rows, columns[0] : columns[1]]
-        elif isinstance(columns, tuple) and isinstance(rows, tuple):
-                file_dataset = grp[dataset][rows[0] : rows[1], columns[0] : columns[1]]
-        else:
-                raise ValueError("Rows and columns not an accepted data type.")
-        return file_dataset
-
-    def get_grp_attrs(self, grp_name: str):
-        with h5py.File(self.file_path, "r+") as f:
-            if grp_name in f:
-                grp = f[grp_name]
-                attrs = dict(grp.attrs)
-                return attrs
-            else:
-                raise KeyError(f"{grp_name} settings do not exist in file. Use set_pxx")
+    # ------------------------------------------------------------------
+    # Channel maps, probes, and exports
+    # ------------------------------------------------------------------
 
     def set_channel_map_from_file(
         self, map_path: str | Path, probe: str = "None"
@@ -628,14 +507,14 @@ class AcqManager:
             raise ValueError("File can only inlude one column or row.")
         if chan_map.ndim > 1:
             chan_map = chan_map.flatten()
-        self.set_grp_dataset("channel_maps", probe, data=chan_map)
+        self.state.set_data("channel_maps", probe, data=chan_map)
 
     def set_channel_map_from_array(self, chan_map, probe: str = "None"):
         if chan_map.ndim > 1 and chan_map.shape[1] > 1 and chan_map.shape[0] > 1:
             raise ValueError("File can only inlude one column or row.")
         if chan_map.ndim > 1:
             chan_map = chan_map.flatten()
-        self.set_grp_dataset("channel_maps", probe, data=chan_map)
+        self.state.set_data("channel_maps", probe, data=chan_map)
 
     def set_channel_map(
         self, chan_map: str | Path | np.ndarray, probe: str = "None"
@@ -661,12 +540,12 @@ class AcqManager:
     ):
         probe = probe.lower()
         if probe != "none" and map_channel:
-            channel_map = self.get_grp_dataset("channel_maps", probe)
+            channel_map = self.channel_map(probe)
             channel = channel_map[channel]
-            data = self.get_grp_dataset("probes", probe)
+            data = self.probe_channels(probe)
             channel = int(channel + data[0])
         elif probe != "none":
-            data = self.get_grp_dataset("probes", probe)
+            data = self.probe_channels(probe)
             channel = int(channel + data[0])
         return channel
 
@@ -677,11 +556,11 @@ class AcqManager:
         save_path: str | Path = "",
     ):
         if probe is None:
-            rows = (0, self.shape[1])
+            rows = None  # all channels
             columns = (self.start, self.end)
         else:
             columns = (self.start, self.end)
-            rows = tuple(self.get_grp_dataset("probes", probe))
+            rows = np.arange(*self.probe_channels(probe))
         if save_path == "":
             save_path = Path(self.file_path).with_suffix(".bin")
         else:
@@ -690,7 +569,7 @@ class AcqManager:
             )
         if chunk_size is not None:
             size = columns[1] - columns[0]
-            n_acqs = rows[1] - rows[0]
+            n_acqs = self.store.n_channels if rows is None else rows.size
             output = np.memmap(
                 save_path,
                 dtype=np.int16,
@@ -701,45 +580,44 @@ class AcqManager:
                 chunk_end = min(chunk_start + chunk_size, size)
                 file_col_start = columns[0] + chunk_start
                 file_col_end = columns[0] + chunk_end
-                acqs = self.get_file_dataset(
-                    "acqs", rows, (file_col_start, file_col_end)
-                )
+                acqs = self.store.read_raw(rows, file_col_start, file_col_end)
                 output[chunk_start:chunk_end, :] = acqs.T
                 output.flush()
             del output
         else:
-            acqs = self.get_file_dataset("acqs", rows, columns)
+            acqs = self.store.read_raw(rows, columns[0], columns[1])
             acqs = acqs.T
             acqs.tofile(save_path)
 
     def set_start(self, start: int = 0):
-        """Set the start of the recording in samples.
+        """Set the start of the analysis window in samples.
 
         Args:
-            start (int, optional): Sample to start the recording. Defaults to 0.
+            start (int, optional): Sample to start the analysis window.
+                Defaults to 0.
         """
-        self.set_file_attr("start", start)
+        window_end = self.state.get_window()[1]
+        self.state.set_window(start, window_end)
 
     def set_end(self, end: int):
-        """Set the end of the recording in samples. Defaults to the length of the recording
+        """Set the end of the analysis window in samples.
 
         Args:
-            end (int): Sample to end the recording.
+            end (int): Sample to end the analysis window.
 
         Raises:
-            ValueError: _description_
+            ValueError: If ``end`` exceeds the recording length.
         """
-        with h5py.File(self.file_path, "r+") as f:
-            len_of_rec = f["acqs"].shape[1]
+        len_of_rec = self.store.n_samples
         if end > len_of_rec:
-
             raise ValueError(
                 f"{end} is longer than the length of the recording ({len_of_rec})"
             )
-        self.set_file_attr("end", end)
+        window_start = self.state.get_window()[0]
+        self.state.set_window(window_start, end)
 
     def set_probe(self, probe: str, array: np.ndarray | list):
-        self.set_grp_dataset("probes", probe, array)
+        self.store.set_probe(probe, array)
 
     def set_callback(self, callback: Callable):
         self.callback = callback
@@ -747,9 +625,90 @@ class AcqManager:
     def close(self):
         """No-op retained for API compatibility.
 
-        All HDF5 access opens the file through context managers which flush
+        All store access opens the file through context managers which flush
         and close on exit, so there is nothing to release explicitly. Call
-        sites such as ``create_hdf5_file`` and ``get_burst_baseline`` call
-        this method, historically expecting an explicit close.
+        sites such as ``create_hdf5_file`` historically expected an explicit
+        close.
         """
 
+    # ------------------------------------------------------------------
+    # Deprecated HDF5 escape hatches (kept for legacy scripts; prefer the
+    # semantic accessors above or the store/state contracts).
+    # ------------------------------------------------------------------
+
+    def create_hdf5_file(
+        self,
+        acqs,
+        wb_channels,
+        sample_rates,
+        coeffs,
+        timestamps,
+        units,
+        enabled,
+        identifier="test",
+        ai=None,
+    ):
+        """Deprecated thin wrapper over `HDF5Store.create` (kept for
+        existing scripts and fixtures)."""
+        self.store.create(
+            acqs,
+            wb_channels,
+            sample_rates,
+            coeffs,
+            timestamps,
+            units,
+            enabled,
+            identifier=identifier,
+            ai=ai,
+        )
+
+    def get_groups(self):
+        """Deprecated: list root groups via the HDF5 backend."""
+        return self.store.group_names()
+
+    def set_file_attr(self, attr, data):
+        """Deprecated HDF5 escape hatch; use the store/state contracts."""
+        self.store.set_file_attr(attr, data)
+
+    def get_file_attr(self, attr: str):
+        """Deprecated HDF5 escape hatch; use the store/state contracts."""
+        return self.store.get_file_attr(attr)
+
+    def set_file_dataset(self, name, data):
+        """Deprecated HDF5 escape hatch; use the store/state contracts."""
+        self.store.set_file_dataset(name, data)
+
+    def get_file_dataset(
+        self,
+        dataset: str,
+        rows: int | tuple[int, int] | None = None,
+        columns: int | tuple[int, int] | None = None,
+    ):
+        """Deprecated HDF5 escape hatch; prefer `sample_rate` and friends."""
+        return self.store.get_file_dataset(dataset, rows, columns)
+
+    def set_grp_attr(self, grp_name, attr, data):
+        """Deprecated HDF5 escape hatch; use `AnalysisState.set_value`."""
+        self.store.set_grp_attr(grp_name, attr, data)
+
+    def get_grp_attr(self, grp_name, name):
+        """Deprecated HDF5 escape hatch; use `AnalysisState.get_value`."""
+        return self.store.get_grp_attr(grp_name, name)
+
+    def get_grp_attrs(self, grp_name: str):
+        """Deprecated HDF5 escape hatch; use `AnalysisState.get_attrs`."""
+        return self.store.get_grp_attrs(grp_name)
+
+    def set_grp_dataset(self, grp_name, name, data):
+        """Deprecated HDF5 escape hatch; use `AnalysisState.set_data`."""
+        self.store.set_grp_dataset(grp_name, name, data)
+
+    def get_grp_dataset(
+        self,
+        grp,
+        dataset,
+        rows: int | tuple[int, int] | None = None,
+        columns: int | tuple[int, int] | None = None,
+    ):
+        """Deprecated HDF5 escape hatch; use `AnalysisState.get_data`."""
+        return self.store.get_grp_dataset(grp, dataset, rows, columns)

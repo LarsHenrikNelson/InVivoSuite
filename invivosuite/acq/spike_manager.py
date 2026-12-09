@@ -12,6 +12,7 @@ from ..functions import signal_functions as signal_f
 from ..functions import spike_functions as spkf
 from ..utils import concatenate_dicts, save_tsv
 from .acq_manager import AcqManager
+from .sorting import KilosortLoader
 
 DTYPE_MAP = {"f32": np.float32, "f64": np.float64, "f16": np.float16}
 OUTPUT_TYPE = Literal["sec", "ms", "sample"]
@@ -22,14 +23,20 @@ LoadType = Literal["r+", "r", "w+", "c", "memory"]
 
 class SpkManager(AcqManager):
     def load_ks_data(self, load_type: LoadType = "r+", matlab_indexing: bool = False):
-        self._load_sparse_templates(load_type=load_type)
-        self._load_spike_templates(load_type=load_type)
-        self._load_spike_clusters(load_type=load_type)
-        self._load_spike_times(load_type=load_type, matlab_indexing=matlab_indexing)
-        self._load_amplitudes(load_type=load_type)
-        self._load_spike_waveforms(load_type=load_type)
-        self._load_accepted_units(load_type=load_type)
-        self._load_celltypes()
+        """Load Kilosort output into the manager attributes via `KilosortLoader`."""
+        data = self._ks_loader().load(
+            load_type=load_type, matlab_indexing=matlab_indexing
+        )
+        self.sparse_templates = data.templates
+        self.spike_templates = data.spike_templates
+        self.template_ids = np.unique(self.spike_templates)
+        self.spike_clusters = data.spike_clusters
+        self.cluster_ids = np.unique(self.spike_clusters)
+        self.spike_times = data.spike_times
+        self.amplitudes = data.amplitudes
+        self.spike_waveforms = data.waveforms
+        self.accepted_units = data.accepted_units
+        self.celltypes = data.celltypes
 
     def load_kilosort(
         self,
@@ -43,123 +50,21 @@ class SpkManager(AcqManager):
         self.ks_directory = Path(file_directory)
         self.load_ks_data(load_type=load_type, matlab_indexing=matlab_indexing)
 
-    def _load_amplitudes(self, load_type: LoadType = "r+"):
-        if load_type == "memory":
-            self.amplitudes = np.array(
-                np.load(self.ks_directory / "amplitudes.npy", "r").flatten()
-            )
-        else:
-            self.amplitudes = np.load(
-                self.ks_directory / "amplitudes.npy", load_type
-            ).flatten()
-
     def _remove_file(self, file_ending):
         temp_path = Path(self.ks_directory / file_ending)
         if temp_path.exists():
             send2trash(str(temp_path))
 
-    def _load_sparse_templates(self, load_type: LoadType = "r+"):
-        temp_path = self.ks_directory / "templates.npy"
-        if temp_path.exists():
-            if load_type == "memory":
-                self.sparse_templates = np.array(
-                    np.load(self.ks_directory / "templates.npy", "r")
-                )
-            else:
-                self.sparse_templates = np.load(
-                    self.ks_directory / "templates.npy", load_type
-                )
-        else:
-            self.sparse_templates = np.zeros((0, 0, 0))
+    def _ks_loader(self) -> KilosortLoader:
+        return KilosortLoader(self.ks_directory, callback=self.callback)
 
-    def _load_spike_templates(self, load_type: LoadType = "r+"):
-        mode = "r" if load_type == "memory" else load_type
-        spike_templates = np.load(self.ks_directory / "spike_templates.npy", mode)
-        if spike_templates.ndim == 2:
-            # Kilosort 4 may save shape (n, 2). Flattening would interleave the
-            # columns, so keep the first column (the template id of each spike).
-            if spike_templates.shape[1] > 1:
-                self.callback(
-                    "spike_templates.npy has shape "
-                    f"{spike_templates.shape}; using the first column."
-                )
-            spike_templates = spike_templates[:, 0]
-        else:
-            spike_templates = spike_templates.flatten()
-        if load_type == "memory" or spike_templates.base is not None:
-            # A column slice is a strided view, make it a contiguous array.
-            spike_templates = np.array(spike_templates)
-        self.spike_templates = spike_templates
-        self.template_ids = np.unique(self.spike_templates)
+    def _load_spike_waveforms(self):
+        """Reload `_phy_spikes_subset.waveforms.npy` after (re)saving it."""
+        self.spike_waveforms = self._ks_loader().load_waveforms()
 
-    def _load_spike_clusters(self, load_type: LoadType = "r+"):
-        if load_type == "memory":
-            self.spike_clusters = np.array(
-                np.load(self.ks_directory / "spike_clusters.npy", "r").flatten()
-            )
-        else:
-            self.spike_clusters = np.load(
-                self.ks_directory / "spike_clusters.npy", load_type
-            ).flatten()
-        self.cluster_ids = np.unique(self.spike_clusters)
-
-    def _load_spike_times(
-        self, load_type: LoadType = "r+", matlab_indexing: bool = False
-    ):
-        # Ignoring load_type here because the spike times are copied into memory.
-        # Kilosort 4 spike times are 0-based. Only MATLAB kilosort output is
-        # 1-based (start at 1) and needs 1 subtracted.
-        self.spike_times = np.array(
-            np.load(self.ks_directory / "spike_times.npy", "r").flatten()
-        )
-        if matlab_indexing:
-            self.spike_times -= 1
-        n_neg = int(np.count_nonzero(self.spike_times < 0))
-        if n_neg > 0:
-            self.callback(
-                f"Warning: {n_neg} spikes have negative sample indices. They are kept "
-                "but skipped during waveform extraction."
-            )
-
-    def _load_spike_waveforms(self, load_type: LoadType = "r+"):
-        temp_path = self.ks_directory / "_phy_spikes_subset.waveforms.npy"
-        if temp_path.exists():
-            if load_type == "memory":
-                self.spike_waveforms = np.array(np.load(temp_path, "r"))
-            else:
-                self.spike_waveforms = np.load(temp_path, load_type)
-        else:
-            self.spike_waveforms = np.zeros((0, 0, 0))
-            np.save(temp_path, self.spike_waveforms)
-            self._load_spike_waveforms()
-
-    def _load_accepted_units(self, load_type: LoadType = "r+"):
-        temp_path = self.ks_directory / "accepted_units.npy"
-        if temp_path.exists():
-            if load_type == "memory":
-                self.accepted_units = np.load(temp_path, "r")
-            else:
-                self.accepted_units = np.load(temp_path, load_type)
-        else:
-            self.accepted_units = np.zeros(self.cluster_ids.size, dtype=bool)
-            self.accepted_units[:] = True
-            np.save(temp_path, self.accepted_units)
-            self.accepted_units = np.load(temp_path, "r")
-
-        if self.accepted_units.size != self.cluster_ids.size:
-            self.accepted_units = np.zeros(self.cluster_ids.size, dtype=bool)
-            self.accepted_units[:] = True
-            np.save(temp_path, self.accepted_units)
-            self.accepted_units = np.load(temp_path, "r")
-
-    def _load_celltypes(self):
-        temp_path = self.ks_directory / "celltype.csv"
-        if temp_path.exists():
-            self.celltypes: np.ndarray = np.loadtxt(
-                temp_path, delimiter="\t", dtype=str
-            )
-        else:
-            self.celltypes: list[None] = [None] * self.cluster_ids.size
+    def _load_sparse_templates(self):
+        """Reload `templates.npy` after (re)saving it."""
+        self.sparse_templates = self._ks_loader().load_templates()
 
     def cluster_spike_ids(self, cluster_id: int, start: int = 0, end: int = 0):
         if end == 0:
@@ -1070,7 +975,7 @@ class SpkManager(AcqManager):
         output = np.zeros((len(spike_times), waveform_length, (nchans * 2)))
 
         # Get the best range of channels for each template
-        channel_map = self.get_grp_dataset("channel_maps", probe)
+        channel_map = self.channel_map(probe)
         peaks, channels = spkf.get_template_channels(
             self.sparse_templates, nchans=nchans, total_chans=channel_map.size
         )
@@ -1324,7 +1229,7 @@ class SpkManager(AcqManager):
             )
             return
 
-        channel_map = self.get_grp_dataset("channel_maps", probe)
+        channel_map = self.channel_map(probe)
 
         self.sparse_templates, self.spike_templates = self.extract_templates(
             spike_waveforms=self.spike_waveforms,

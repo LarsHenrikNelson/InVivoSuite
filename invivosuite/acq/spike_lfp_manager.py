@@ -106,11 +106,11 @@ class SpkLFPManager(LFPManager, SpkManager):
         start: int = 0,
         end: int = 0,
     ) -> tuple[list, list]:
-        sxx_attrs = self.get_grp_attrs("cwt")
+        sxx_attrs = self.state.get_attrs("cwt")
         chan_dict = self.get_channel_clusters()
         chans = sorted(list(chan_dict.keys()))
 
-        sample_rate = self.get_file_dataset("sample_rate", rows=0)
+        sample_rate = self.sample_rate(0)
         w = Wavelet(sample_rate, imaginary=sxx_attrs["imaginary"])
         f = Frequencies(
             w,
@@ -260,7 +260,7 @@ class SpkLFPManager(LFPManager, SpkManager):
     # ------------------------------------------------------------------
 
     def _probe_chans(self, probe: str) -> tuple[int, int]:
-        chans = self.get_grp_dataset("probes", probe)
+        chans = self.probe_channels(probe)
         return int(chans[0]), int(chans[1])
 
     def _relative_bounds(self, start: int, end: int) -> tuple[int, int]:
@@ -336,7 +336,7 @@ class SpkLFPManager(LFPManager, SpkManager):
         if not hasattr(self, "spike_times"):
             raise AttributeError("No Kilosort data loaded. Call load_kilosort first.")
         rel0, rel1 = self._relative_bounds(start, end)
-        chans = self.get_grp_dataset("probes", probe)
+        chans = self.probe_channels(probe)
         n_chans = int(chans[1] - chans[0])
         templates = np.asarray(self.sparse_templates, dtype=np.float64)
         window = templates.shape[1]
@@ -344,7 +344,7 @@ class SpkLFPManager(LFPManager, SpkManager):
         output = np.empty((n_chans, n_time), dtype=np.float32)
         spike_times = np.asarray(self.spike_times)
         spike_idx = np.asarray(self.spike_templates)
-        fs = int(self.get_file_dataset("sample_rate", rows=int(chans[0])))
+        fs = int(self.sample_rate(int(chans[0])))
         detect_on = None
         if method == "hybrid":
             detect_on = self._spike_filter_callable(fs)
@@ -402,9 +402,9 @@ class SpkLFPManager(LFPManager, SpkManager):
         np.ndarray, (n_chans, n_lfp_samples) float32
         """
         rel0, rel1 = self._relative_bounds(start, end)
-        chans = self.get_grp_dataset("probes", probe)
+        chans = self.probe_channels(probe)
         n_chans = int(chans[1] - chans[0])
-        fs_wb = int(self.get_file_dataset("sample_rate", rows=int(chans[0])))
+        fs_wb = int(self.sample_rate(int(chans[0])))
         fdict = self.get_filter("lfp")
         fs_lfp = fdict["sample_rate"]
         ratio = int(fs_wb // fs_lfp)
@@ -473,10 +473,10 @@ class SpkLFPManager(LFPManager, SpkManager):
             length unit (e.g. um); depths must follow channel order.
         """
         positions = np.asarray(positions, dtype=float)
-        self.set_grp_dataset("csd", probe, positions)
+        self.state.set_data("csd", probe, positions)
 
     def get_csd_geometry(self, probe: str = "all"):
-        return self.get_grp_dataset("csd", probe)
+        return self.state.get_data("csd", probe)
 
     def csd(
         self,
@@ -615,9 +615,9 @@ class SpkLFPManager(LFPManager, SpkManager):
             cluster x frequency / band, mirroring `cwt_spike_phase`.
         """
         traces, info = self.csd(probe=probe, start=start, end=end, **(csd_kwargs or {}))
-        attrs = sxx_attrs or self.get_grp_attrs("cwt")
-        chans = self.get_grp_dataset("probes", probe)
-        fs_wb = int(self.get_file_dataset("sample_rate", rows=int(chans[0])))
+        attrs = sxx_attrs or self.state.get_attrs("cwt")
+        chans = self.probe_channels(probe)
+        fs_wb = int(self.sample_rate(int(chans[0])))
         fdict = self.get_filter("lfp")
         fs_lfp = int(fdict["sample_rate"])
         analysis_fs = fs_wb / nperseg

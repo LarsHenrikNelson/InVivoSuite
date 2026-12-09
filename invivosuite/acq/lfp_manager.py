@@ -121,14 +121,14 @@ class LFPManager(AcqManager):
         for key, value in kwargs.items():
             if isinstance(value, tuple):
                 for index, i in enumerate(value):
-                    self.set_grp_attr(pxx_type, f"{key}_{index}", i)
+                    self.state.set_value(pxx_type, f"{key}_{index}", i)
             elif value is None:
-                self.set_grp_attr(pxx_type, key, "none")
+                self.state.set_value(pxx_type, key, "none")
             else:
-                self.set_grp_attr(pxx_type, key, value)
+                self.state.set_value(pxx_type, key, value)
 
     def get_spectral_settings(self, pxx_type: str):
-        pxx_dict = self.get_grp_attrs(pxx_type)
+        pxx_dict = self.state.get_attrs(pxx_type)
         window_keys = [
             i.split("_")[1] for i in pxx_dict if i.split("_")[0] == "window"
         ]
@@ -158,7 +158,7 @@ class LFPManager(AcqManager):
         pxx_attrs = self.get_spectral_settings(pxx_type)
         if channel > self.n_chans:
             raise ValueError(f"{channel} does not exist.")
-        fs = self.get_grp_attr("lfp", "sample_rate")
+        fs = self.get_filter("lfp")["sample_rate"]
         array = self.acq(
             channel,
             "lfp",
@@ -227,10 +227,10 @@ class LFPManager(AcqManager):
         start: int = 0,
         end: int = 0,
     ):
-        sxx_attrs = self.get_grp_attrs(sxx_type)
+        sxx_attrs = self.state.get_attrs(sxx_type)
         if channel > self.n_chans:
             raise ValueError(f"{channel} does not exist.")
-        sxx_attrs["fs"] = self.get_grp_attr("lfp", "sample_rate")
+        sxx_attrs["fs"] = self.get_filter("lfp")["sample_rate"]
         array = self.acq(
             channel,
             "lfp",
@@ -319,19 +319,13 @@ class LFPManager(AcqManager):
         start: int = 0,
         end: int = 0,
     ):
-        start = self.start + start
-        if end > 0:
-            end = self.start + end
-        else:
-            end = self.end
+        abs_start, abs_end = self._resolve_window(start, end)
         channel = self.get_mapped_channel(channel, probe=probe, map_channel=map_channel)
-        sample_rate = self.get_file_dataset("sample_rate", rows=channel)
-        array = self.get_file_dataset(
-            "acqs", rows=channel, columns=(start, end)
-        ) * self.get_file_dataset("coeffs", rows=channel)
+        sample_rate = self.sample_rate(channel)
+        array = self.store.read_raw(int(channel), abs_start, abs_end)[0] * self.store.conversion(int(channel))
         array -= array.mean()
         if ref_type != "none":
-            ref_data = self.get_grp_dataset(ref_type, ref_probe)
+            ref_data = self.virtual_ref(ref_type, ref_probe)
             array -= ref_data
         acq = filter_array(
             array,
@@ -365,7 +359,7 @@ class LFPManager(AcqManager):
         window_type: Literal["sum", "mean"] = "sum",
     ):
         output = {}
-        chans = self.get_grp_dataset("probes", probe)
+        chans = self.probe_channels(probe)
         start_chan = chans[0] - chans[0]
         end_chan = chans[1] - chans[0]
         output = {key: np.zeros(end_chan) for key in freq_dict}
@@ -408,7 +402,7 @@ class LFPManager(AcqManager):
         end: int = 0,
     ):
         output = {}
-        chans = self.get_grp_dataset("probes", probe)
+        chans = self.probe_channels(probe)
         start_chan = chans[0] - chans[0]
         end_chan = chans[1] - chans[0]
         output = {key: np.zeros(end_chan) for key in freq_dict}
@@ -479,7 +473,7 @@ class LFPManager(AcqManager):
             start=start,
             end=end,
         )
-        fs = self.get_grp_attr("lfp", "sample_rate")
+        fs = self.get_filter("lfp")["sample_rate"]
         se_array = signal_functions.short_time_energy(
             acq, window=window, wlen=wlen, fs=fs
         )
@@ -494,13 +488,13 @@ class LFPManager(AcqManager):
         threshold: float | None = None,
     ):
         if tol is None:
-            tol = self.get_grp_attr("lfp_bursts", "tol")
+            tol = self.state.get_value("lfp_bursts", "tol")
         if method is None:
-            method = self.get_grp_attr("lfp_bursts", "method")
+            method = self.state.get_value("lfp_bursts", "method")
         if deg is None:
-            deg = self.get_grp_attr("lfp_bursts", "deg")
+            deg = self.state.get_value("lfp_bursts", "deg")
         if threshold is None:
-            threshold = self.get_grp_attr("lfp_bursts", "threshold")
+            threshold = self.state.get_value("lfp_bursts", "threshold")
         baseline = kde_baseline(
             ste, method=method, tol=tol, deg=deg, threshold=threshold
         )
@@ -525,11 +519,8 @@ class LFPManager(AcqManager):
         start: int = 0,
         end: int = 0,
     ):
-        start = self.start + start
-        if end > 0:
-            end = self.start + end
-        else:
-            end = self.end
+        # NOTE: start/end stay window-relative here; `acq` resolves them
+        # (they used to be pre-resolved, which double-added self.start).
         input_dict = {
             "window": window,
             "min_len": min_len,
@@ -549,9 +540,9 @@ class LFPManager(AcqManager):
         for key, value in input_dict.items():
             if value is None:
                 value = "none"
-            self.set_grp_attr("lfp_bursts", key, value)
+            self.state.set_value("lfp_bursts", key, value)
 
-        fs = self.get_grp_attr("lfp", "sample_rate")
+        fs = self.get_filter("lfp")["sample_rate"]
         probes = self.probes
         for region in probes:
             for i in range(64):
@@ -582,14 +573,14 @@ class LFPManager(AcqManager):
                     tol=tol,
                     deg=deg,
                 )
-                self.set_grp_dataset("lfp_bursts", str(int(i + start)), bursts)
+                self.state.set_data("lfp_bursts", str(int(i + start)), bursts)
 
     def get_lfp_burst_indexes(
         self, channel: int, map_channel: bool = False, probe: str = "none"
     ):
         if map_channel:
             channel = self.get_mapped_channel(channel, probe)
-        indexes = self.get_grp_dataset("lfp_bursts", str(channel))
+        indexes = self.state.get_data("lfp_bursts", str(channel))
         return indexes
 
     def get_burst_baseline(
@@ -602,15 +593,11 @@ class LFPManager(AcqManager):
     ):
         if map_channel:
             channel = self.get_mapped_channel(channel, probe)
-        bursts = self.get_grp_dataset("lfp_bursts", str(channel))
-        start = self.start + start
-        if end > 0:
-            end = self.start + end
-        else:
-            end = self.end
-        size = int(end - start)
-        fs_lfp = self.get_grp_attr("lfp", "sample_rate")
-        fs_raw = self.get_file_dataset("sample_rate", rows=channel)
+        bursts = self.state.get_data("lfp_bursts", str(channel))
+        abs_start, abs_end = self._resolve_window(start, end)
+        size = int(abs_end - abs_start)
+        fs_lfp = self.get_filter("lfp")["sample_rate"]
+        fs_raw = self.sample_rate(channel)
         size = int(size / (fs_raw / fs_lfp))
         burst_baseline = lfp_functions.burst_baseline_periods(bursts, size)
         return burst_baseline
@@ -641,8 +628,8 @@ class LFPManager(AcqManager):
             start=start,
             end=end,
         )
-        bursts = self.get_grp_dataset("lfp_bursts", str(channel))
-        fs = self.get_grp_attr("lfp", "sample_rate")
+        bursts = self.state.get_data("lfp_bursts", str(channel))
+        fs = self.get_filter("lfp")["sample_rate"]
         baseline = self.get_burst_baseline(
             channel, map_channel=map_channel, probe=probe
         )
@@ -685,7 +672,7 @@ class LFPManager(AcqManager):
 
     def set_freq_bands(self, freq_dict):
         for key, value in freq_dict.items():
-            self.set_grp_dataset("freq_bands", key, np.array(value))
+            self.state.set_data("freq_bands", key, np.array(value))
 
     def get_cwt_freq_bands(
         self,
@@ -805,12 +792,7 @@ class LFPManager(AcqManager):
         end: int = 0,
     ):
         output = {}
-        start = self.start + start
-        if end > 0:
-            end = self.start + end
-        else:
-            end = self.end
-        chans = self.get_grp_dataset("probes", probe)
+        chans = self.probe_channels(probe)
         start_chan = chans[0] - chans[0]
         end_chan = chans[1] - chans[0]
         output = {key: np.zeros(end_chan) for key in freq_bands}
@@ -851,7 +833,7 @@ class LFPManager(AcqManager):
         start: int = 0,
         end: int = 0,
     ):
-        chans = self.get_grp_dataset("probes", probe)
+        chans = self.probe_channels(probe)
         start_chan = chans[0] - chans[0]
         end_chan = chans[1] - chans[0]
         output = {

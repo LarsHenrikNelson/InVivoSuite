@@ -3,3 +3,6 @@ from .lfp_manager import LFPManager
 from .load_ad import load_hdf5_acqs, load_pl2_acqs
 from .spike_lfp_manager import SpkLFPManager
 from .spike_manager import SpkManager
+from .store import HDF5Store, InMemoryStore
+from .store.base import AnalysisState, RecordingStore
+
