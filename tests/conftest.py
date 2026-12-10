@@ -82,6 +82,67 @@ def synthetic_path(tmp_path, synthetic_dataset):
     return hdf5_path, ks_dir
 
 
+AI_FS = 1000.0
+AI_N_SAMPLES = 4000
+AI_COEFFS = (0.5, 0.25)
+AI_TIMESTAMPS = (0.0, 0.25)
+AI_NAMES = (b"AI0-BlueLaser", b"AI1-RedLaser")
+
+
+@pytest.fixture
+def synthetic_ai_path(tmp_path, synthetic_dataset):
+    """HDF5 file built through the streaming creation path, with two analog
+    input (AI) channels — sine waves as recorded from optogenetic stimulus
+    drives — plus a fake Kilosort directory for the units-append tests."""
+    acqs, spike_times, spike_clusters, amplitudes, templates = synthetic_dataset
+    hdf5_path = tmp_path / "synthetic_ai.hdf5"
+    ks_dir = tmp_path / "ks"
+    ks_dir.mkdir()
+    manager = AcqManager(hdf5_path)
+    store = manager.store
+    store.create(
+        acqs=None,
+        wb_channels=np.arange(N_CHANS),
+        n_samples=N_SAMPLES,
+        identifier="synthetic-ai",
+    )
+    for channel in range(N_CHANS):
+        store.write_channel(channel, acqs[channel])
+    store.set_recording_metadata(
+        wb_channels=np.arange(N_CHANS),
+        sample_rates=np.full(N_CHANS, FS),
+        coeffs=np.ones(N_CHANS),
+        timestamps=np.zeros(N_CHANS),
+        units=np.array([b"uV"] * N_CHANS),
+        enabled=np.ones(N_CHANS, dtype=np.int16),
+    )
+    store.compute_means()
+    t = np.arange(AI_N_SAMPLES) / AI_FS
+    ais = np.stack(
+        [
+            np.sin(2 * np.pi * 10.0 * t) * 1000.0,
+            np.sin(2 * np.pi * 500.0 * t) * 1000.0,
+        ]
+    ).astype(np.int16)
+    store.write_ai_channel(0, ais[0], n_channels=ais.shape[0])
+    store.write_ai_channel(1, ais[1])
+    store.set_ai_metadata(
+        fs=np.full(ais.shape[0], AI_FS),
+        coeffs=np.asarray(AI_COEFFS),
+        units=np.array([b"V"] * ais.shape[0]),
+        timestamps=np.asarray(AI_TIMESTAMPS),
+        names=np.asarray(AI_NAMES),
+    )
+    # Kilosort files. NOTE: spike_times are stored 1-indexed (Matlab style);
+    # matlab_indexing=True converts them at load (see synthetic_path).
+    np.save(ks_dir / "spike_times.npy", (spike_times + 1).astype(np.int64))
+    np.save(ks_dir / "spike_clusters.npy", spike_clusters)
+    np.save(ks_dir / "spike_templates.npy", spike_clusters)
+    np.save(ks_dir / "templates.npy", templates)
+    np.save(ks_dir / "amplitudes.npy", amplitudes)
+    return hdf5_path, ks_dir, ais
+
+
 @pytest.fixture
 def synthetic_manager(tmp_path, synthetic_path):
     """Loaded SpkLFPManager (the full spike + LFP analysis stack) with filter
