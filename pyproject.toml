@@ -30,6 +30,9 @@ requires-python = ">=3.10"
 license = {text = 'GNU General Public License v3 (GPLv3)'}
 
 [project.optional-dependencies]
+nwb = [
+    "pynwb>=3.0",
+]
 plotting = [
     "matplotlib",
 ]
@@ -63,4 +66,5 @@ dev = [
     "pytest>=9.2.0",
     "ruff>=0.15.12",
     "ty>=1.2.0",
+    "pynwb>=3.0",
 ]
