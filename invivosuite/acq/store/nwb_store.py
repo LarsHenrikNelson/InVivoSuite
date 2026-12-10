@@ -3,14 +3,20 @@
 This module (with the rest of ``invivosuite.acq.store``) is the only place in
 the package that imports pynwb; the import is lazy and lives inside the
 functions so the package works without the optional dependency (install with
-``pip install invivosuite[nwb]``). `export_nwb` creates an NWB file from a
-homebrew HDF5 recording (or any ``RecordingStore``/manager): the wideband
-channels become an `ElectricalSeries` in ``acquisition`` and every
-analog-input (``ai``) channel — e.g. the signals that drive lasers for
-optogenetic stimulation — becomes a `TimeSeries` in ``acquisition``.
-Analysis settings are NOT written into the file (they stay in the homebrew
-HDF5 / YAML sidecar), so exported files are publication-ready without a
-scratch-cleanup pass.
+``pip install invivosuite[nwb]``). Two entry points match the analysis
+workflow:
+
+- `export_nwb` creates an NWB file from a homebrew HDF5 recording (or any
+  ``RecordingStore``/manager): the wideband channels become an
+  `ElectricalSeries` in ``acquisition`` and every analog-input (``ai``)
+  channel — e.g. the signals that drive lasers for optogenetic stimulation —
+  becomes a `TimeSeries` in ``acquisition``. Analysis settings are NOT
+  written into the file (they stay in the homebrew HDF5 / YAML sidecar), so
+  exported files are publication-ready without a scratch-cleanup pass.
+- `add_kilosort_units` appends Kilosort output to an existing NWB file as a
+  ``Units`` table (pynwb's supported in-place addition: open in ``r+``,
+  add containers, write back), e.g. after sorting the exported file with
+  SpikeInterface.
 
 Schema mapping (homebrew -> NWB):
 
@@ -43,6 +49,7 @@ import numpy as np
 from .base import AnalysisState, RecordingStore
 
 __all__ = [
+    "add_kilosort_units",
     "export_nwb",
 ]
 
@@ -532,4 +539,137 @@ def export_nwb(
     if callback is not None:
         callback(f"Wrote {nwb_path}")
     return nwb_path
+
+def add_kilosort_units(
+    nwb_path: str | Path,
+    ks_dir: str | Path,
+    *,
+    matlab_indexing: bool = False,
+    accepted_only: bool = False,
+    add_templates: bool = True,
+    add_amplitudes: bool = True,
+    callback=print,
+) -> None:
+    """Append Kilosort output to an existing NWB file as a ``Units`` table.
+
+    Spike times are converted from wideband sample indices to seconds using
+    the exported ElectricalSeries rate and starting time. Intended for the
+    sort-after-export workflow (e.g. sorting the NWB file with
+    SpikeInterface, or a ``save_kilosort_bin`` binary): create the NWB file
+    first, sort, then call this once.
+
+    Args:
+        nwb_path: Path of the NWB file to update in place.
+        ks_dir: Kilosort output directory.
+        matlab_indexing: Subtract 1 from spike times (MATLAB Kilosort output
+            is 1-based; Kilosort 4 is already 0-based).
+        accepted_only: Add only units flagged in ``accepted_units.npy``.
+        add_templates: Store each unit's dominant Kilosort template as the
+            ``waveform_mean`` column.
+        add_amplitudes: Store the per-unit mean Kilosort amplitude.
+        callback: Progress callable (KilosortLoader warnings route here).
+
+    Raises:
+        ImportError: When pynwb is not installed (see the module docstring).
+        ValueError: When the file already contains a Units table or has no
+            ElectricalSeries to take the sample rate from.
+    """
+    (NWBHDF5IO, _, _, ElectricalSeries, _, _, _) = _import_pynwb()
+    from ..sorting import KilosortLoader
+
+    loader = KilosortLoader(ks_dir, callback=callback)
+    spike_times = np.asarray(
+        loader.load_spike_times(matlab_indexing), dtype=float
+    )
+    spike_clusters = np.asarray(loader.load_spike_clusters())
+    spike_templates = np.asarray(loader.load_spike_templates("r"))
+    clusters = np.unique(spike_clusters)
+    templates = (
+        np.asarray(loader.load_templates("r"))
+        if add_templates
+        else np.zeros((0, 0, 0))
+    )
+    amplitudes = (
+        np.asarray(loader.load_amplitudes("r"), dtype=float)
+        if add_amplitudes
+        else np.zeros(0)
+    )
+    accepted = np.asarray(
+        loader.load_accepted_units("r", clusters.size), dtype=bool
+    )
+    celltypes = np.atleast_1d(
+        np.asarray(loader.load_celltypes(clusters.size), dtype=object)
+    )
+
+    with NWBHDF5IO(str(nwb_path), "r+") as io:
+        nwbfile = io.read()
+        if nwbfile.units is not None:
+            raise ValueError(
+                f"{nwb_path} already contains a Units table; appending a "
+                "second sorting run in place is not supported. Use the "
+                "pynwb export path to build a new file instead."
+            )
+        series = nwbfile.acquisition.get(WIDEBAND_NAME)
+        if series is None or not isinstance(series, ElectricalSeries):
+            for candidate in nwbfile.acquisition.values():
+                if isinstance(candidate, ElectricalSeries):
+                    series = candidate
+                    break
+        if series is None:
+            raise ValueError(
+                f"{nwb_path} has no ElectricalSeries to take the wideband "
+                "sample rate from."
+            )
+        seconds = spike_times / float(series.rate) + float(
+            series.starting_time
+        )
+
+        nwbfile.add_unit_column(
+            "template_id", "Dominant Kilosort template id of the unit"
+        )
+        if amplitudes.size:
+            nwbfile.add_unit_column(
+                "amplitude",
+                "Mean Kilosort spike amplitude (arbitrary units)",
+            )
+        nwbfile.add_unit_column(
+            "celltype", "Cell type label from the Kilosort celltype.csv"
+        )
+        nwbfile.add_unit_column(
+            "accepted", "Unit acceptance flag (accepted_units.npy)"
+        )
+        added = 0
+        for position, cluster in enumerate(clusters):
+            if accepted_only and not accepted[position]:
+                continue
+            spike_ids = np.flatnonzero(spike_clusters == cluster)
+            fields = {
+                "spike_times": seconds[spike_ids],
+                "template_id": int(cluster),
+                "celltype": _celltype_text(celltypes, position),
+                "accepted": bool(accepted[position]),
+            }
+            if amplitudes.size:
+                fields["amplitude"] = float(np.mean(amplitudes[spike_ids]))
+            if add_templates and templates.size:
+                template_ids, counts = np.unique(
+                    spike_templates[spike_ids], return_counts=True
+                )
+                template_id = int(template_ids[np.argmax(counts)])
+                if template_id < templates.shape[0]:
+                    fields["waveform_mean"] = np.asarray(
+                        templates[template_id], dtype=np.float32
+                    )
+            nwbfile.add_unit(**fields)
+            added += 1
+        io.write(nwbfile)
+    if callback is not None:
+        callback(f"Added {added} units to {nwb_path}")
+
+
+def _celltype_text(celltypes, position: int) -> str:
+    if position >= celltypes.size:
+        return ""
+    value = celltypes[position]
+    return "" if value is None else _text(value)
 

@@ -4,6 +4,8 @@
 channels become an `ElectricalSeries` streamed block-by-block (peak memory
 is one block) and the analog-input (AI) channels — e.g. optogenetic laser
 drives — become one `TimeSeries` per channel in ``acquisition``.
+`add_kilosort_units` appends Kilosort output to the written file after
+spike sorting.
 """
 
 from datetime import datetime, timezone
@@ -18,6 +20,7 @@ from pynwb import NWBHDF5IO  # noqa: E402
 from invivosuite.acq import (  # noqa: E402
     AcqManager,
     InMemoryStore,
+    add_kilosort_units,
     export_nwb,
 )
 
@@ -226,3 +229,45 @@ def test_manager_export_nwb_default_path(tmp_path, synthetic_path):
     nwb_path = manager.export_nwb()
     assert nwb_path == hdf5_path.with_suffix(".nwb")
     assert nwb_path.exists()
+
+
+def test_add_kilosort_units(tmp_path, synthetic_ai_path, synthetic_dataset):
+    hdf5_path, ks_dir, _ais = synthetic_ai_path
+    nwb_path = export_nwb(hdf5_path, tmp_path / "out.nwb")
+    _acqs, spike_times, spike_clusters, amplitudes, templates = (
+        synthetic_dataset
+    )
+    add_kilosort_units(nwb_path, ks_dir, matlab_indexing=True)
+    with NWBHDF5IO(str(nwb_path), "r") as io:
+        nwbfile = io.read()
+        units = nwbfile.units
+        colnames = list(units.colnames)
+        n_units = len(units.id)
+        spike_time_rows = [np.asarray(row) for row in units["spike_times"][:]]
+        template_ids = [int(t) for t in units["template_id"][:]]
+        waveform_means = [np.asarray(w) for w in units["waveform_mean"][:]]
+        amplitudes_col = [float(a) for a in units["amplitude"][:]]
+        accepted_col = [bool(a) for a in units["accepted"][:]]
+    clusters = np.unique(spike_clusters)
+    assert n_units == clusters.size
+    assert "template_id" in colnames
+    assert "waveform_mean" in colnames
+    for row, cluster in enumerate(clusters):
+        expected = spike_times[spike_clusters == cluster].astype(float) / FS
+        np.testing.assert_allclose(
+            np.sort(spike_time_rows[row]),
+            np.sort(expected),
+            rtol=0,
+            atol=1e-9,
+        )
+        assert template_ids[row] == cluster
+        np.testing.assert_allclose(
+            waveform_means[row], templates[cluster], rtol=1e-6
+        )
+        assert amplitudes_col[row] == pytest.approx(
+            float(np.mean(amplitudes[spike_clusters == cluster]))
+        )
+        assert accepted_col[row] is True
+    with pytest.raises(ValueError, match="Units table"):
+        add_kilosort_units(nwb_path, ks_dir, matlab_indexing=True)
+

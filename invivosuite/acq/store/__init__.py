@@ -1,7 +1,7 @@
 from .base import AnalysisState, RecordingStore
 from .hdf5_store import HDF5Store
 from .memory import InMemoryStore
-from .nwb_store import export_nwb
+from .nwb_store import add_kilosort_units, export_nwb
 from .yaml_store import YamlState
 
 __all__ = [
@@ -10,5 +10,6 @@ __all__ = [
     "InMemoryStore",
     "RecordingStore",
     "YamlState",
+    "add_kilosort_units",
     "export_nwb",
 ]
