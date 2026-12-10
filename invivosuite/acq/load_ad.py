@@ -31,6 +31,30 @@ def load_pl2_acqs(
     start: int = 0,
     end: int | None = None,
 ):
+    """Convert a Plexon PL2 file into a homebrew HDF5 recording.
+
+    Enabled ``WB*`` analog channels become the wideband recording; enabled
+    ``AI*`` analog channels (e.g. the signals that drive lasers for
+    optogenetic stimulation) are stored in the ``ai`` group with their
+    per-channel sample rate, scaling, units, first-sample timestamp and
+    source name. Channels are read from the PL2 and written to the HDF5 one
+    at a time, so peak memory is a single channel rather than the whole
+    recording.
+
+    Args:
+        pl2_path: Path to the PL2 file (Windows + Plexon DLL required).
+        save_path: HDF5 output path; defaults to the PL2 path with an
+            ``.hdf5`` suffix. A directory writes ``<pl2 stem>.hdf5`` into it.
+        start: First sample of the conversion window.
+        end: Last sample (exclusive); None = end of the recording.
+
+    Returns:
+        An `AcqManager` bound to the new HDF5 file, or None when the PL2
+        file could not be read.
+
+    Raises:
+        ValueError: When the PL2 file contains no enabled ``WB*`` channels.
+    """
     name = Path(pl2_path).stem
     PL2AnalogChannelInfo, PL2FileInfo, PyPL2FileReader, pl2_ad = _import_pypl2()
     if save_path == "":
@@ -46,74 +70,112 @@ def load_pl2_acqs(
     if res == 0:
         return None
 
-    # Use spike channels because this ignores other analog channels
+    # Analog channels carry both the wideband (WB*) and the auxiliary analog
+    # inputs (AI*); the channel info structs are kept for the per-channel
+    # units and names written with the data below.
     nchannels = file_info.m_TotalNumberOfAnalogChannels
     wb_channels = []
     ai_channels = []
-    plx_channel = []
+    wb_info = {}
+    ai_info = {}
     for i in range(nchannels):
         ad_info = PL2AnalogChannelInfo()
         ad_res = reader.pl2_get_analog_channel_info(handle, i, ad_info)
-        if (
-            ad_info.m_ChannelEnabled
-            and ad_res != 0
-            and ad_info.m_Name.decode("ascii")[:2] == "WB"
-        ):
-            wb_channels.append(i)
-            plx_channel.append(ad_info.m_Channel)
-        if (
-            ad_info.m_ChannelEnabled
-            and ad_res != 0
-            and ad_info.m_Name.decode("ascii")[:2] == "AI"
-        ):
-            ai_channels.append(i)
+        if ad_info.m_ChannelEnabled and ad_res != 0:
+            channel_name = ad_info.m_Name.decode("ascii")
+            if channel_name[:2] == "WB":
+                wb_channels.append(i)
+                wb_info[i] = ad_info
+            if channel_name[:2] == "AI":
+                ai_channels.append(i)
+                ai_info[i] = ad_info
+    if not wb_channels:
+        reader.pl2_close_file(handle)
+        raise ValueError(f"No enabled WB channels found in {pl2_path}.")
 
-    acqs = None
+    acq_man = AcqManager(save_path)
+    store = acq_man.store
+
+    # The first wideband channel fixes the recording length; it is written
+    # straight into the preallocated dataset instead of being held for a
+    # full in-memory matrix.
+    data = pl2_ad(pl2_path, wb_channels[0])
+    if end is None or end > data.ad.size:
+        end = data.ad.size
+    n_samples = end - start
+    store.create(
+        acqs=None,
+        wb_channels=np.asarray(wb_channels),
+        n_samples=n_samples,
+        identifier=name,
+    )
+
     fs = np.zeros(len(wb_channels))
     coeffs = np.zeros(len(wb_channels))
     timestamps = np.zeros(len(wb_channels))
     units = []
-    enabled = np.zeros(len(wb_channels), np.int16)
-    for index, i in enumerate(wb_channels):
-        ad_info = PL2AnalogChannelInfo()
-        ad_res = reader.pl2_get_analog_channel_info(handle, i, ad_info)
-        data = pl2_ad(pl2_path, i)
-        enabled[index] = 1
-        if acqs is None:
-            if end is None or end > data.ad.size:
-                end = data.ad.size
-            acqs = np.zeros((len(wb_channels), end - start), np.int16)
-        acqs[index] = data.ad[start:end]
+    for index, channel in enumerate(wb_channels):
+        if index > 0:
+            data = pl2_ad(pl2_path, channel)
+        store.write_channel(index, data.ad[start:end])
         fs[index] = data.adfrequency
         coeffs[index] = data.coeff
         timestamps[index] = data.timestamps[0]
-        units.append(ad_info.m_Units)
+        units.append(wb_info[channel].m_Units)
 
-    ais = None
-    ai_data = None
     ai_fs = np.zeros(len(ai_channels))
     ai_coeffs = np.zeros(len(ai_channels))
     ai_timestamp = np.zeros(len(ai_channels))
     ai_units = []
-    for index, i in enumerate(ai_channels):
-        ad_info = PL2AnalogChannelInfo()
-        ad_res = reader.pl2_get_analog_channel_info(handle, i, ad_info)
-        data = pl2_ad(pl2_path, i)
-        enabled[index] = 1
-        if ais is None:
-            if end is None or end > data.ad.size:
-                end = data.ad.size
-            ais = np.zeros((len(ai_channels), end - start), np.int16)
-        ais[index] = data.ad[start:end]
+    ai_names = []
+    ai_n_samples = None
+    for index, channel in enumerate(ai_channels):
+        data = pl2_ad(pl2_path, channel)
+        row = np.asarray(data.ad[start:end], dtype=np.int16)
+        if ai_n_samples is None:
+            # The first analog channel fixes the ai dataset length; analog
+            # channels are often sampled slower than the wideband.
+            ai_n_samples = row.size
+        if row.size < ai_n_samples:
+            padded = np.zeros(ai_n_samples, np.int16)
+            padded[: row.size] = row
+            acq_man.callback(
+                f"AI channel {channel} has {row.size} samples, shorter than "
+                f"the {ai_n_samples}-sample ai dataset; zero-padding the "
+                "tail."
+            )
+            row = padded
+        elif row.size > ai_n_samples:
+            acq_man.callback(
+                f"AI channel {channel} has {row.size} samples, longer than "
+                f"the {ai_n_samples}-sample ai dataset; truncating."
+            )
+            row = row[:ai_n_samples]
+        store.write_ai_channel(index, row, n_channels=len(ai_channels))
         ai_fs[index] = data.adfrequency
-        ai_timestamp[index] = data.timestamps[0]
         ai_coeffs[index] = data.coeff
-        ai_units.append(ad_info.m_Units)
-    ai_data = (ais, ai_fs, ai_coeffs, np.asarray(ai_units), ai_timestamp)
-    acq_man = AcqManager(save_path)
-    acq_man.create_hdf5_file(
-        acqs, wb_channels, fs, coeffs, timestamps, np.asarray(units), enabled, name, ai=ai_data
+        ai_timestamp[index] = data.timestamps[0]
+        ai_units.append(ai_info[channel].m_Units)
+        ai_names.append(ai_info[channel].m_Name)
+
+    store.set_recording_metadata(
+        wb_channels=np.asarray(wb_channels),
+        sample_rates=fs,
+        coeffs=coeffs,
+        timestamps=timestamps,
+        units=np.asarray(units),
+        enabled=np.ones(len(wb_channels), np.int16),
     )
+    store.compute_means()
+    if ai_channels:
+        store.set_ai_metadata(
+            fs=ai_fs,
+            coeffs=ai_coeffs,
+            units=np.asarray(ai_units),
+            timestamps=ai_timestamp,
+            names=np.asarray(ai_names),
+        )
+    acq_man.close()
     reader.pl2_close_file(handle)
     return acq_man
 
