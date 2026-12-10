@@ -31,6 +31,7 @@ from ..functions.filter_functions import (
 from ..functions.signal_functions import envelopes_idx, whitening_matrix
 from .store import HDF5Store, YamlState
 from .store.base import AnalysisState, RecordingStore
+from .store.nwb_store import export_nwb as _export_nwb_file
 
 RefType = Literal["cmr", "car", "none"]
 
@@ -610,6 +611,18 @@ class AcqManager:
             acqs = self.store.read_raw(rows, columns[0], columns[1])
             acqs = acqs.T
             acqs.tofile(save_path)
+
+    def export_nwb(self, nwb_path: str | Path | None = None, **kwargs) -> Path:
+        """Write this recording to an NWB file (see `export_nwb`).
+
+        Thin convenience wrapper: the wideband channels, probes and
+        analog-input (``ai``) channels of this recording are converted;
+        analysis settings are not included. Data is streamed block-by-block,
+        so peak memory is one block of samples. Keyword arguments (e.g.
+        ``overwrite``, ``block_samples``, ``subject_id``) pass through to
+        the store-level implementation.
+        """
+        return _export_nwb_file(self, nwb_path, **kwargs)
 
     def set_start(self, start: int = 0):
         """Set the start of the analysis window in samples.
