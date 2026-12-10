@@ -33,6 +33,12 @@ It intentionally avoids `neo`/`quantities` unit arrays — everything is plain N
     (`<recording>.invivo.yaml`) for all analysis settings — opt in with
     `state="yaml"`. The generic `get/set_file_*`/`get/set_grp_*` escape
     hatches live on `HDF5Store`, with deprecation shims on `AcqManager`.
+    `nwb_store.py` is the NWB **write** path (`export_nwb` creates NWB files
+    with the wideband `ElectricalSeries` + analog-input `TimeSeries`;
+    `add_kilosort_units` appends Kilosort output as a `Units` table via
+    pynwb's r+ pattern). pynwb is an optional extra imported lazily inside
+    functions; see `roadmap/nwb-support.md` (the NWB read path is still
+    unscheduled).
   - `sorting.py` — format-neutral `SpkData` container + `KilosortLoader`
     (NWB `Units` loader lands with NWB support, see `roadmap/nwb-support.md`).
   - `spike_manager.py` — `SpkManager(AcqManager)`: loads Kilosort outputs from a KS directory
@@ -70,11 +76,19 @@ It intentionally avoids `neo`/`quantities` unit arrays — everything is plain N
   arguments in manager methods are relative to this window** (`acq()` adds
   `self.start` internally). This has historically caused bugs (see git history)
   — keep the convention consistent when adding methods.
-- Groups: `probes/<name>` — channel index ranges `[chan0, chan1]`;
+- Groups: `probes/<name>` — channel index ranges `[chan0, chan1)`;
   `channel_maps/<probe>` — channel remap; `<ref_type>/<probe>` (`cmr`/`car`) —
   reference traces over time; `spike`/`lfp` groups hold filter settings as attrs
   (missing values stored as string `"None"`, converted back by `get_filter`);
+  `ai` — analog-input channels from the PL2 (`acq` rows, per-channel `fs`,
+  `coeffs`, `units`, `timestamps`, and — for files converted after this
+  addition — source `names`);
   analysis-specific groups (e.g. `lfp_bursts/<channel>`, `freq_bands`, `csd`).
+- Creation can be streamed: `HDF5Store.create(acqs=None, n_samples=...)`
+  preallocates `acqs` and rows are filled with `write_channel` /
+  `write_ai_channel` (metadata via `set_recording_metadata` /
+  `set_ai_metadata`, then `compute_means`) — peak memory is one channel,
+  which `load_pl2_acqs` relies on. On-disk layout is unchanged.
 
 ## Conventions
 

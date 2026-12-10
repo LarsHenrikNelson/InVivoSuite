@@ -1,6 +1,7 @@
 # NWB support (read path + state backends)
 
-Status: unscheduled
+Status: in flight (Phase 5a/5b — export + Units append — implemented; Phase 4
+read path unscheduled)
 Depends on: acq-store-decoupling.md
 
 ## Motivation
@@ -44,10 +45,11 @@ HDF5 format, now that the storage seam exists.
 |---|---|---|
 | `acqs` (int16, chan-major) | `ElectricalSeries.data` (time-major) | transpose in backend; cache block reads |
 | `coeffs` | `ElectricalSeries.channel_conversion` | per-channel, fits exactly |
-| `means` | — (scalar `offset` only) | per-channel DC not representable; fold into offset=0 or bake into data on export |
+| `means` | `electrodes` custom column `invivo_mean_v` | per-channel DC not representable in NWB's scalar offset; kept as metadata, not baked into int16 data |
 | `sample_rate` | `starting_time` + `rate` | per-series, assert uniform |
 | `timestamps` | `starting_time`/`timestamps` | — |
 | `wb_channels`/`units`/`enabled` | `electrodes` table (+ custom columns) | — |
+| `ai/acq|fs|coeffs|units|timestamps|names` | one `TimeSeries` per analog-input channel in `acquisition` | laser-drive signals; per-channel conversion/rate/starting time |
 | `probes/<name>` | `Device` + `ElectrodeGroup` | — |
 | `channel_maps/<probe>` | electrode ordering / sidecar | analysis-state remap |
 | `cmr`/`car` traces | `processing/ecephys` series (`filtering` text) | derived data |
@@ -66,11 +68,35 @@ HDF5 format, now that the storage seam exists.
       synthetic NWB file (pynwb) and verifies `acq`, `multichan_acq`,
       `get_cluster_spike_times` against ground truth;
       `pytest.importorskip("pynwb")`.
-- [ ] **Phase 5 — Export/converter (optional).** homebrew → NWB
-      (`ElectricalSeries` int16 + `channel_conversion`, probes → electrode
-      groups, Units from KS arrays, metadata → standard fields, scratch
-      stripped for publication). *Acceptance:* round-trip test
-      (export → read → identical `acq` output).
+- [x] **Phase 5a — Export (`export_nwb`, store/nwb_store.py).** Homebrew →
+      NWB: wideband `ElectricalSeries` (int16, time-major, streamed
+      block-by-block through an hdmf `GenericDataChunkIterator`, so peak
+      memory is one block) with `channel_conversion` = coeffs folded to
+      volts via the recorded unit (uV → 1e-6); the per-channel DC (`means`,
+      not representable in NWB's scalar offset) is kept as an `electrodes`
+      custom column `invivo_mean_v`; probes → `Device`/`ElectrodeGroup`;
+      analog-input (``ai``) channels → one `TimeSeries` per channel in
+      ``acquisition`` (per-channel conversion/rate/starting time; the
+      optogenetic laser-drive signals); file attrs → `Subject` /
+      `session_start_time`. Analysis state is deliberately NOT written into
+      the file (stays in the HDF5/YAML sidecar), so exports are
+      publication-ready. pynwb is the optional `nwb` extra, imported lazily
+      inside `store/nwb_store.py` (isolation test stays green).
+      *Acceptance:* `tests/test_nwb_export.py` (pynwb importorskip): exact
+      wideband/AI round-trip, streaming block-size equivalence, metadata,
+      InMemoryStore path, overwrite/rate guards.
+- [x] **Phase 5b — Post-sorting Units append (`add_kilosort_units`).**
+      Adds Kilosort output to an existing NWB file as a `Units` table
+      (pynwb's supported r+ read-add-write pattern; additions only). Spike
+      times convert to seconds via the exported series rate/starting time;
+      columns: `template_id`, `amplitude`, `celltype`, `accepted`,
+      `waveform_mean` (dominant template). Refuses a second append (the
+      replace path would need `io.export`). Matches the sort-after-export
+      workflow (SpikeInterface reads the exported file via
+      `read_nwbfile`).
+- [ ] **Phase 5c (later).** Optional typing of laser-drive AI channels as
+      `OptogeneticSeries` (core pynwb `pynwb.ogen`) once formal opto
+      metadata (device/site/excitation wavelength) is recorded per session.
 
 ## Notes
 

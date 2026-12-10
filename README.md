@@ -16,7 +16,14 @@ tests):
 - and the wired-together spike-free CSD pipeline on `SpkLFPManager`:
   `remove_spikes_wideband()` -> `get_clean_lfp()` -> `csd()` ->
   `csd_spike_phase()`, producing spike-phase coupling estimates from the
-  decontaminated current-source density.
+  decontaminated current-source density;
+- and NWB export (`export_nwb`, optional `pip install invivosuite[nwb]`):
+  recordings convert to NWB with the wideband `ElectricalSeries` plus every
+  analog-input (AI) channel — the signals that drive lasers for optogenetic
+  stimulation — as `TimeSeries` in the acquisition group. Data is streamed
+  block-by-block so recordings that barely fit in RAM convert fine, and
+  `add_kilosort_units()` appends Kilosort results to the file after spike
+  sorting (e.g. via SpikeInterface, which reads the exported file directly).
 
 The repository ships `AGENTS.md` (orientation for humans and AI coding
 agents), `ROADMAP.md` (task decomposition with acceptance criteria) and a
