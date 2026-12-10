@@ -51,23 +51,57 @@ class HDF5Store(RecordingStore, AnalysisState):
         self,
         acqs,
         wb_channels,
-        sample_rates,
-        coeffs,
-        timestamps,
-        units,
-        enabled,
+        sample_rates=None,
+        coeffs=None,
+        timestamps=None,
+        units=None,
+        enabled=None,
         identifier="test",
         ai=None,
+        n_samples: int | None = None,
     ):
-        """Create the homebrew HDF5 recording on disk."""
+        """Create the homebrew HDF5 recording on disk.
+
+        Two modes:
+
+        - Full-array (default): ``acqs`` is the complete
+          ``(n_chans, n_samples)`` int16 matrix and every metadata dataset is
+          written at once. ``ai`` optionally holds the analog-input channels
+          as the legacy tuple ``(acq, fs, coeffs, units, timestamps)``.
+        - Streaming (``acqs=None``): only an empty ``(n_chans, n_samples)``
+          ``acqs`` dataset (shaped from ``len(wb_channels)`` and
+          ``n_samples``) is created, and channels are then filled one row at
+          a time with `write_channel` / `write_ai_channel`, so peak memory is
+          one channel instead of the whole recording. The per-channel
+          metadata arrays are written afterwards via `set_recording_metadata`,
+          and `compute_means` must be called once all rows are filled (it
+          reads the finished data). ``ai`` must be ``None`` in this mode.
+        """
+        n_chans = len(wb_channels)
+        if acqs is None:
+            if n_samples is None:
+                raise ValueError(
+                    "Streaming creation requires n_samples when acqs is None."
+                )
+            if ai is not None:
+                raise ValueError(
+                    "Analog channels must be written with write_ai_channel "
+                    "when creating a recording in streaming mode."
+                )
+            with h5py.File(self.path, "a") as f:
+                f.create_dataset("acqs", shape=(n_chans, n_samples), dtype=np.int16)
+            self.set_file_attr("id", identifier)
+            self.set_window(0, n_samples)
+            self.set_probe("all", [0, n_chans])
+            return
+        if sample_rates is None or coeffs is None or timestamps is None:
+            raise ValueError(
+                "Full-array creation requires sample_rates, coeffs, "
+                "timestamps, units and enabled."
+            )
         with h5py.File(self.path, "a") as f:
             f.create_dataset("acqs", data=acqs)
-            f.create_dataset("coeffs", data=coeffs)
-            f.create_dataset("sample_rate", data=sample_rates)
-            f.create_dataset("timestamps", data=timestamps)
-            f.create_dataset("units", data=units)
-            f.create_dataset("enabled", data=enabled)
-            f.create_dataset("wb_channels", data=wb_channels)
+        self.set_recording_metadata(wb_channels, sample_rates, coeffs, timestamps, units, enabled)
         self.set_file_attr("id", identifier)
         self.set_window(0, acqs.shape[1])
         self.set_probe("all", [0, acqs.shape[0]])
@@ -78,6 +112,95 @@ class HDF5Store(RecordingStore, AnalysisState):
             self.set_data("ai", "coeffs", ai[2])
             self.set_data("ai", "units", ai[3])
             self.set_data("ai", "timestamps", ai[4])
+
+    def set_recording_metadata(
+        self,
+        wb_channels,
+        sample_rates,
+        coeffs,
+        timestamps,
+        units,
+        enabled,
+    ) -> None:
+        """(Re)write the per-channel metadata root datasets.
+
+        Streaming creation fills the acquisition data before these arrays
+        are complete; this writes them once they are known (the homebrew
+        root datasets ``coeffs``, ``sample_rate``, ``timestamps``, ``units``,
+        ``enabled`` and ``wb_channels``).
+        """
+        with h5py.File(self.path, "r+") as f:
+            for name, data in (
+                ("coeffs", coeffs),
+                ("sample_rate", sample_rates),
+                ("timestamps", timestamps),
+                ("units", units),
+                ("enabled", enabled),
+                ("wb_channels", wb_channels),
+            ):
+                if name in f:
+                    del f[name]
+                f.create_dataset(name, data=data)
+
+    def write_channel(self, channel: int, data) -> None:
+        """Fill one wideband channel row of a streaming-created recording.
+
+        Args:
+            channel: Row index (below the preallocated channel count).
+            data: 1-D array of exactly ``n_samples`` values (int16 counts).
+        """
+        data = np.asarray(data)
+        with h5py.File(self.path, "r+") as f:
+            dataset = f["acqs"]
+            if data.shape[-1] != dataset.shape[1]:
+                raise ValueError(
+                    f"Channel data has {data.shape[-1]} samples but the "
+                    f"recording was created with {dataset.shape[1]}."
+                )
+            dataset[channel, :] = data
+
+    def write_ai_channel(
+        self, ai_index: int, data, n_channels: int | None = None
+    ) -> None:
+        """Fill one analog-input channel row (streaming creation).
+
+        The ``ai/acq`` dataset is created by the first call, shaped
+        ``(n_channels, len(data))`` — the first channel fixes the analog
+        sample count, which may differ from the wideband length. Later rows
+        must match that length; pad or truncate in the caller when a channel
+        differs.
+        """
+        data = np.asarray(data)
+        with h5py.File(self.path, "r+") as f:
+            grp = f.require_group("ai")
+            if "acq" not in grp:
+                if n_channels is None:
+                    raise ValueError(
+                        "The first write_ai_channel call must supply n_channels."
+                    )
+                grp.create_dataset("acq", shape=(n_channels, data.size), dtype=np.int16)
+            dataset = grp["acq"]
+            if data.shape[-1] != dataset.shape[1]:
+                raise ValueError(
+                    f"Analog channel data has {data.shape[-1]} samples but "
+                    f"ai/acq was created with {dataset.shape[1]}."
+                )
+            dataset[ai_index, :] = data
+
+    def set_ai_metadata(self, fs, coeffs, units, timestamps, names=None) -> None:
+        """Write the analog-input (``ai``) metadata datasets.
+
+        Streaming creation writes the ``ai/acq`` rows via
+        `write_ai_channel`; this completes the group with the per-channel
+        sample rate, scaling, units, first-sample timestamps and source
+        channel names.
+        """
+        self.set_data("ai", "fs", fs)
+        self.set_data("ai", "coeffs", coeffs)
+        self.set_data("ai", "units", units)
+        self.set_data("ai", "timestamps", timestamps)
+        if names is not None:
+            self.set_data("ai", "names", names)
 
     # ------------------------------------------------------------------
     # RecordingStore: geometry and raw reads
