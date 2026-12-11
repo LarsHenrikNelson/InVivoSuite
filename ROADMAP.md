@@ -9,6 +9,7 @@ Task format and conventions: `roadmap/_template.md`.
 | [Acq store decoupling (format-agnostic backend seam)](roadmap/acq-store-decoupling.md) | in flight | — |
 | [NWB support (read path + state backends)](roadmap/nwb-support.md) | in flight (5a/5b export + Units append done; read path unscheduled) | acq-store-decoupling |
 | [STTC cleanup and correctness fixes](roadmap/sttc-cleanup.md) | done | — |
+| [Surrogate-null API (per-null config objects, lognormal removal)](roadmap/sttc-null-config.md) | done | — |
 
 ## Future / optional (not scheduled)
 
