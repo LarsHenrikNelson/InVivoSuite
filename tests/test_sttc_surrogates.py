@@ -327,6 +327,9 @@ def test_surrogate_dist_invalid_inputs():
         )
     with pytest.raises(ValueError, match="refractory"):
         sttc_surrogate_dist(t1, t2, null=PoissonNull(refractory_1=0.5), **base)
+    with pytest.raises(ValueError, match="PoissonNull"):
+        # a single-spike train cannot auto-fit its refractory period
+        sttc_surrogate_dist(np.array([1.0]), t2, null="poisson", **base)
 
 
 def test_parallel_kernels_match_single_sttc():

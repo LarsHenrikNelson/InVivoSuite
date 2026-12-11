@@ -454,7 +454,8 @@ def _prepare_surrogates(
                 if times.size < 2:
                     raise ValueError(
                         "Auto-fitting the refractory period needs at least "
-                        "two spikes per train; pass refractory explicitly."
+                        "two spikes per train; pass it explicitly via "
+                        "PoissonNull(refractory_1=..., refractory_2=...)."
                     )
                 loc = float(np.min(np.diff(times)))
             else:
