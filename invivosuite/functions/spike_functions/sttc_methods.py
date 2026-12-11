@@ -9,6 +9,12 @@ from scipy import stats
 from .synthetic_spike_train import _as_generator
 
 __all__ = [
+    "CircularShiftNull",
+    "ISIShuffleNull",
+    "JitterNull",
+    "NullModel",
+    "NullName",
+    "PoissonNull",
     "SttcSignificanceResult",
     "sttc",
     "sttc_significance",
@@ -281,8 +287,109 @@ def _jitter_chunk(rows, times, start, span, window, rng):
     return mat
 
 
+class PoissonNull(NamedTuple):
+    """Rate-matched renewal null with shifted-exponential inter-event intervals.
+
+    Both trains are regenerated as independent renewal processes with the
+    observed rates: inter-event intervals are ``refractory + Exp(scale)``
+    with ``scale = 1 / rate - refractory``, so the mean IEI is exactly
+    ``1 / rate``. A ``None`` refractory auto-fits the dead time as the
+    minimum observed IEI of that train (the exact location MLE of the
+    shifted exponential); an explicit value keeps the mean IEI at
+    ``1 / rate``.
+
+    Attributes:
+        refractory_1 (float | None): Dead time of train 1; ``None`` auto-fits
+            the minimum IEI. Must be smaller than ``1 / rate``.
+            Defaults to None.
+        refractory_2 (float | None): Dead time of train 2; ``None`` auto-fits
+            the minimum IEI. Defaults to None.
+    """
+
+    refractory_1: float | None = None
+    refractory_2: float | None = None
+
+
+class ISIShuffleNull(NamedTuple):
+    """IEI-permutation null.
+
+    Both trains keep their observed inter-event intervals, permuted
+    independently and anchored at the observed first spike. Destroys
+    synchrony but not the IEI distribution; does not preserve rate
+    co-modulation, which makes this null anti-conservative under slow rate
+    drift.
+    """
+
+
+class CircularShiftNull(NamedTuple):
+    """Circular time-shift null, the most conservative option.
+
+    Train 1 is kept fixed and train 2 is rotated by a random shift in
+    ``[min_shift, (stop - start) - min_shift]``, which preserves spike counts
+    and inter-event intervals exactly, including rate co-modulation. Integer
+    spike times receive integer shifts, so about
+    ``span - 2 * min_shift + 1`` distinct surrogates exist on the sample
+    grid (see ``surrogate_support``); float spike times admit a continuum.
+
+    Attributes:
+        min_shift (float | None): Smallest circular shift; ``None`` defaults
+            to ``dt``. Defaults to None.
+    """
+
+    min_shift: float | None = None
+
+
+class JitterNull(NamedTuple):
+    """Uniform-jitter null.
+
+    Both trains are displaced independently by uniform draws within
+    ``window`` with wrap-around on the analysis window. Use a window of at
+    least a few times ``dt``.
+
+    Attributes:
+        window (float | None): Width of the jitter window; ``None`` defaults
+            to ``4 * dt``. Defaults to None.
+    """
+
+    window: float | None = None
+
+
+#: Accepted name strings for a ``null`` argument.
+NullName = Literal["poisson", "isi_shuffle", "circular_shift", "jitter"]
+#: A null model: one of the config classes above or its name string.
+NullModel = NullName | PoissonNull | ISIShuffleNull | CircularShiftNull | JitterNull
+
+# Name -> config type. The names double as the internal ``_Prep.method``
+# tags and as the accepted ``null=`` shorthand.
+_NULL_MODELS: dict[str, type] = {
+    "poisson": PoissonNull,
+    "isi_shuffle": ISIShuffleNull,
+    "circular_shift": CircularShiftNull,
+    "jitter": JitterNull,
+}
+
+
+def _as_null_model(
+    null: NullModel,
+) -> PoissonNull | ISIShuffleNull | CircularShiftNull | JitterNull:
+    """Normalize a ``null`` argument to a null-model config instance."""
+    if isinstance(null, str):
+        if null not in _NULL_MODELS:
+            raise ValueError(
+                f"Unknown null model '{null}'. Use one of {sorted(_NULL_MODELS)}."
+            )
+        return _NULL_MODELS[null]()
+    if not isinstance(null, tuple(_NULL_MODELS.values())):
+        raise TypeError(
+            "null must be a null-model config (PoissonNull, ISIShuffleNull, "
+            "CircularShiftNull or JitterNull) or one of its names: "
+            f"{sorted(_NULL_MODELS)}."
+        )
+    return null
+
+
 class _Prep(NamedTuple):
-    """Validated inputs and per-method constants for surrogate generation."""
+    """Validated inputs and per-null constants for surrogate generation."""
 
     method: str
     t1: np.ndarray
@@ -301,13 +408,9 @@ def _prepare_surrogates(
     dt: float | int,
     start: float | int,
     stop: float | int,
-    method: str,
-    refractory_1: float | None = None,
-    refractory_2: float | None = None,
-    min_shift: float | None = None,
-    jitter_window: float | None = None,
+    null: NullModel,
 ) -> _Prep:
-    """Validate surrogate arguments and precompute the per-method constants.
+    """Validate surrogate arguments and precompute the per-null constants.
 
     Shared by ``sttc_surrogate_dist`` and ``sttc_significance`` so both entry
     points raise identical errors for invalid input.
@@ -339,9 +442,13 @@ def _prepare_surrogates(
             "smaller dt or a shorter analysis window."
         )
 
-    if method == "poisson":
+    null = _as_null_model(null)
+
+    if isinstance(null, PoissonNull):
         params = []
-        for times, refractory in ((t1, refractory_1), (t2, refractory_2)):
+        for times, refractory in (
+            (t1, null.refractory_1), (t2, null.refractory_2)
+        ):
             rate = times.size / span
             if refractory is None:
                 if times.size < 2:
@@ -363,19 +470,20 @@ def _prepare_surrogates(
         n_est_1 = int(np.ceil(t1.size + 4 * np.sqrt(max(t1.size, 1.0))) + 10)
         n_est_2 = int(np.ceil(t2.size + 4 * np.sqrt(max(t2.size, 1.0))) + 10)
         return _Prep(
-            method, t1, t2, dt, start, stop, span, was_int_2,
+            "poisson", t1, t2, dt, start, stop, span, was_int_2,
             (params[0], params[1], n_est_1, n_est_2),
         )
 
-    if method == "isi_shuffle":
+    if isinstance(null, ISIShuffleNull):
         if t1.size < 2 or t2.size < 2:
             raise ValueError("ISI shuffling needs at least two spikes per train.")
         return _Prep(
-            method, t1, t2, dt, start, stop, span, was_int_2,
+            "isi_shuffle", t1, t2, dt, start, stop, span, was_int_2,
             (np.diff(t1), np.diff(t2)),
         )
 
-    if method == "circular_shift":
+    if isinstance(null, CircularShiftNull):
+        min_shift = null.min_shift
         if min_shift is None:
             min_shift = dt
         if min_shift < 0:
@@ -395,20 +503,15 @@ def _prepare_surrogates(
                 "integer spike times."
             )
         return _Prep(
-            method, t1, t2, dt, start, stop, span, was_int_2,
+            "circular_shift", t1, t2, dt, start, stop, span, was_int_2,
             (lo, hi, lo_i, hi_i),
         )
 
-    if method == "jitter":
-        window = 4.0 * dt if jitter_window is None else float(jitter_window)
-        if window < 0:
-            raise ValueError("The jitter window cannot be negative.")
-        return _Prep(method, t1, t2, dt, start, stop, span, was_int_2, (window,))
-
-    raise ValueError(
-        f"Unknown method '{method}'. Use 'poisson', 'isi_shuffle', "
-        "'circular_shift' or 'jitter'."
-    )
+    # JitterNull is the only remaining null model.
+    window = 4.0 * dt if null.window is None else float(null.window)
+    if window < 0:
+        raise ValueError("The jitter window cannot be negative.")
+    return _Prep("jitter", t1, t2, dt, start, stop, span, was_int_2, (window,))
 
 
 def _multiset_permutations(values: np.ndarray) -> int:
@@ -441,8 +544,7 @@ def surrogate_support(
     dt: float | int,
     start: float | int,
     stop: float | int,
-    method: Literal["poisson", "isi_shuffle", "circular_shift", "jitter"] = "circular_shift",
-    min_shift: float | None = None,
+    null: NullModel = "circular_shift",
 ) -> int | float:
     """Number of distinct surrogate realizations the null model can produce.
 
@@ -461,24 +563,20 @@ def surrogate_support(
         dt (float | int): Coincidence window of the STTC.
         start (float | int): Start of the analysis window.
         stop (float | int): End of the analysis window.
-        method (Literal["poisson", "isi_shuffle", "circular_shift", "jitter"], optional):
-            Null model. "poisson" and "jitter" draw continuous ensembles
-            (unbounded support); "isi_shuffle" support is the product of the
-            multiset permutation counts of both trains' IEIs; "circular_shift"
-            support is the number of admissible integer shifts for integer
-            spike times and unbounded for float spike times.
-            Defaults to "circular_shift".
-        min_shift (float | None, optional): Smallest circular shift; None
-            defaults to dt. Defaults to None.
+        null (NullModel, optional): Null model; see ``sttc_surrogate_dist``
+            and the null config classes. "poisson" and "jitter" draw
+            continuous ensembles (unbounded support); "isi_shuffle" support
+            is the product of the multiset permutation counts of both trains'
+            IEIs; "circular_shift" support is the number of admissible
+            integer shifts for integer spike times and unbounded for float
+            spike times. Defaults to "circular_shift".
 
     Returns:
         int | float: Exact number of distinct surrogates (a Python int, which
         can be astronomically large for "isi_shuffle"), or ``np.inf`` when the
         null has continuous degrees of freedom.
     """
-    prep = _prepare_surrogates(
-        spk_times_1, spk_times_2, dt, start, stop, method, min_shift=min_shift
-    )
+    prep = _prepare_surrogates(spk_times_1, spk_times_2, dt, start, stop, null)
     return _support_from_prep(prep)
 
 
@@ -564,13 +662,9 @@ def sttc_surrogate_dist(
     dt: float | int,
     start: float | int,
     stop: float | int,
-    method: Literal["poisson", "isi_shuffle", "circular_shift", "jitter"] = "poisson",
+    null: NullModel = "poisson",
     reps: int = 1000,
     rng: int | np.random.Generator | None = None,
-    refractory_1: float | None = None,
-    refractory_2: float | None = None,
-    min_shift: float | None = None,
-    jitter_window: float | None = None,
 ) -> np.ndarray:
     """Null distribution of the STTC between two spike trains.
 
@@ -580,29 +674,7 @@ def sttc_surrogate_dist(
     Surrogates are generated in vectorized chunks and evaluated with the numba
     STTC in parallel over reps. Both trains must contain spikes, lie inside
     ``[start, stop]`` and have a rate high enough that surrogate trains are
-    non-empty. The four null models are:
-
-    - "poisson": both trains are regenerated as independent (optionally
-      dead-time shifted) renewal processes with the observed rates. The IEIs
-      are exponential with mean ``1 / rate``; a refractory of None auto-fits
-      the dead time as the minimum observed IEI (the exact location MLE of
-      the shifted exponential), an explicit value keeps the mean IEI at
-      ``1 / rate``.
-    - "isi_shuffle": both trains keep their observed IEIs, permuted
-      independently and anchored at the observed first spike. Destroys
-      synchrony but not the IEI distribution; does not preserve rate
-      co-modulation.
-    - "circular_shift": train 1 is kept fixed, train 2 is rotated by a random
-      shift in ``[min_shift, (stop - start) - min_shift]`` (``min_shift``
-      defaults to dt). Preserves counts and IEIs exactly, the most conservative
-      option. Integer spike times receive integer shifts, so about
-      ``span - 2 * min_shift + 1`` distinct surrogates exist on the sample
-      grid; float spike times admit a continuum of shifts. (Rotating the IEI
-      sequence instead of the time axis would be capped at ``n`` distinct
-      surrogates for a train with ``n`` spikes.) See ``surrogate_support``.
-    - "jitter": both trains are displaced independently by uniform draws within
-      ``jitter_window`` (default ``4 * dt``) with wrap-around on the window.
-      Use a window of at least a few times ``dt``.
+    non-empty.
 
     Args:
         spk_times_1 (np.ndarray): Spike times of train 1 within ``[start, stop]``.
@@ -610,39 +682,22 @@ def sttc_surrogate_dist(
         dt (float | int): Coincidence window of the STTC.
         start (float | int): Start of the analysis window.
         stop (float | int): End of the analysis window.
-        method (Literal["poisson", "isi_shuffle", "circular_shift", "jitter"], optional):
-            Null model used to build the surrogates. Defaults to "poisson".
+        null (NullModel, optional): Null model for the surrogates: one of the
+            config classes ``PoissonNull`` (rate-matched renewal; the
+            default), ``ISIShuffleNull``, ``CircularShiftNull`` or
+            ``JitterNull``, or the name string of one of them. The class
+            docstrings describe the models and their parameters.
+            Defaults to "poisson".
         reps (int, optional): Number of surrogate pairs. Defaults to 1000.
         rng (int | np.random.Generator | None, optional): Seed or generator for
             the surrogates. Defaults to None.
-        refractory_1 (float | None, optional): Refractory period of the
-            "poisson" method for train 1; None auto-fits the minimum IEI.
-            Defaults to None.
-        refractory_2 (float | None, optional): Refractory period of the
-            "poisson" method for train 2; None auto-fits the minimum IEI.
-            Defaults to None.
-        min_shift (float | None, optional): Smallest circular shift; None
-            defaults to dt. Defaults to None.
-        jitter_window (float | None, optional): Width of the jitter window;
-            None defaults to 4 * dt. Defaults to None.
 
     Returns:
         np.ndarray: ``reps`` surrogate STTC values.
     """
     if reps < 1:
         raise ValueError("reps must be at least 1.")
-    prep = _prepare_surrogates(
-        spk_times_1,
-        spk_times_2,
-        dt,
-        start,
-        stop,
-        method,
-        refractory_1=refractory_1,
-        refractory_2=refractory_2,
-        min_shift=min_shift,
-        jitter_window=jitter_window,
-    )
+    prep = _prepare_surrogates(spk_times_1, spk_times_2, dt, start, stop, null)
     rng = _as_generator(rng)
     support = _support_from_prep(prep)
     if reps > support:
@@ -796,16 +851,12 @@ def sttc_significance(
     dt: float | int,
     start: float | int,
     stop: float | int,
-    method: Literal["poisson", "isi_shuffle", "circular_shift", "jitter"] = "circular_shift",
+    null: NullModel = "circular_shift",
     alpha: float = 0.05,
     risk_eps: float = 0.05,
     max_reps: int = 10_000,
     min_reps: int = 100,
     rng: int | np.random.Generator | None = None,
-    refractory_1: float | None = None,
-    refractory_2: float | None = None,
-    min_shift: float | None = None,
-    jitter_window: float | None = None,
     chunk_reps: int = 128,
 ) -> SttcSignificanceResult:
     """Sequential significance decision for an STTC pair with early stopping.
@@ -841,8 +892,8 @@ def sttc_significance(
             the spike times.
         start (float | int): Start of the analysis window.
         stop (float | int): End of the analysis window.
-        method (Literal["poisson", "isi_shuffle", "circular_shift", "jitter"], optional):
-            Null model for the surrogates; see ``sttc_surrogate_dist``.
+        null (NullModel, optional): Null model for the surrogates; see
+            ``sttc_surrogate_dist`` and the null config classes.
             "circular_shift" is the default because it preserves spike counts
             and rate co-modulation. Defaults to "circular_shift".
         alpha (float, optional): Significance threshold of the two-sided test.
@@ -857,16 +908,6 @@ def sttc_significance(
             Defaults to 100.
         rng (int | np.random.Generator | None, optional): Seed or generator
             for the surrogates. Defaults to None.
-        refractory_1 (float | None, optional): Refractory period of the
-            "poisson" null for train 1; None auto-fits the minimum IEI.
-            Defaults to None.
-        refractory_2 (float | None, optional): Refractory period of the
-            "poisson" null for train 2; None auto-fits the minimum IEI.
-            Defaults to None.
-        min_shift (float | None, optional): Smallest circular shift; None
-            defaults to dt. Defaults to None.
-        jitter_window (float | None, optional): Width of the jitter window;
-            None defaults to 4 * dt. Defaults to None.
         chunk_reps (int, optional): Surrogates drawn per vectorized chunk;
             larger values amortize overhead but delay stopping. Defaults to 128.
 
@@ -891,22 +932,11 @@ def sttc_significance(
         raise ValueError("min_reps must satisfy 1 <= min_reps <= max_reps.")
     if chunk_reps < 1:
         raise ValueError("chunk_reps must be at least 1.")
-    prep = _prepare_surrogates(
-        spk_times_1,
-        spk_times_2,
-        dt,
-        start,
-        stop,
-        method,
-        refractory_1=refractory_1,
-        refractory_2=refractory_2,
-        min_shift=min_shift,
-        jitter_window=jitter_window,
-    )
+    prep = _prepare_surrogates(spk_times_1, spk_times_2, dt, start, stop, null)
     observed = float(sttc(prep.t1, prep.t2, prep.dt, prep.start, prep.stop)[0])
     support = _support_from_prep(prep)
     if max_reps > support:
-        _warn_limited_support(support, method, "max_reps", max_reps)
+        _warn_limited_support(support, prep.method, "max_reps", max_reps)
 
     alpha_tail = alpha / 2.0
     eps_tail = risk_eps / 2.0

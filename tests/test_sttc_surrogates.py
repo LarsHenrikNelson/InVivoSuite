@@ -11,6 +11,10 @@ import numpy as np
 import pytest
 
 from invivosuite.functions.spike_functions.sttc_methods import (
+    CircularShiftNull,
+    ISIShuffleNull,
+    JitterNull,
+    PoissonNull,
     run_T,
     sttc,
     sttc_significance,
@@ -198,7 +202,7 @@ def test_sttc_guard_against_division_by_zero():
 def test_null_centered_for_independent_trains(method):
     t1, t2 = _two_trains()
     dist = sttc_surrogate_dist(
-        t1, t2, dt=DT, start=START, stop=STOP, method=method, reps=200, rng=31
+        t1, t2, dt=DT, start=START, stop=STOP, null=method, reps=200, rng=31
     )
     assert dist.shape == (200,)
     assert np.all(np.abs(dist) <= 1.0 + 1e-12)
@@ -210,17 +214,16 @@ def test_detects_synchrony(method):
     t1, _ = _two_trains()
     observed = sttc(t1, t1.copy(), dt=DT, start=START, stop=STOP)[0]
     assert observed > 0.99
-    kwargs = {"jitter_window": 10 * DT} if method == "jitter" else {}
+    null = JitterNull(window=10 * DT) if method == "jitter" else method
     dist = sttc_surrogate_dist(
         t1,
         t1.copy(),
         dt=DT,
         start=START,
         stop=STOP,
-        method=method,
+        null=null,
         reps=200,
         rng=41,
-        **kwargs,
     )
     p_value = surrogate_p_value(observed, dist)
     assert p_value <= 2 / 201 + 1e-12
@@ -240,8 +243,10 @@ def test_poisson_refractory_autofit_matches_explicit():
         stop=STOP,
         reps=50,
         rng=51,
-        refractory_1=float(np.min(np.diff(t1))),
-        refractory_2=float(np.min(np.diff(t2))),
+        null=PoissonNull(
+            refractory_1=float(np.min(np.diff(t1))),
+            refractory_2=float(np.min(np.diff(t2))),
+        ),
     )
     np.testing.assert_array_equal(dist_auto, dist_explicit)
 
@@ -252,7 +257,7 @@ def test_unit_invariance_of_the_null():
     scale = 1000.0
     for method in METHODS:
         dist_sec = sttc_surrogate_dist(
-            t1, t2, dt=DT, start=START, stop=STOP, method=method, reps=40, rng=61
+            t1, t2, dt=DT, start=START, stop=STOP, null=method, reps=40, rng=61
         )
         dist_ms = sttc_surrogate_dist(
             t1 * scale,
@@ -260,7 +265,7 @@ def test_unit_invariance_of_the_null():
             dt=DT * scale,
             start=START * scale,
             stop=STOP * scale,
-            method=method,
+            null=method,
             reps=40,
             rng=61,
         )
@@ -270,18 +275,15 @@ def test_unit_invariance_of_the_null():
 def test_seeded_reproducibility_of_the_null():
     t1, t2 = _two_trains()
     for method in METHODS:
-        kwargs = {"jitter_window": 0.2} if method == "jitter" else {}
+        null = JitterNull(window=0.2) if method == "jitter" else method
         a = sttc_surrogate_dist(
-            t1, t2, dt=DT, start=START, stop=STOP, method=method, reps=30,
-            rng=81, **kwargs,
+            t1, t2, dt=DT, start=START, stop=STOP, null=null, reps=30, rng=81,
         )
         b = sttc_surrogate_dist(
-            t1, t2, dt=DT, start=START, stop=STOP, method=method, reps=30,
-            rng=81, **kwargs,
+            t1, t2, dt=DT, start=START, stop=STOP, null=null, reps=30, rng=81,
         )
         c = sttc_surrogate_dist(
-            t1, t2, dt=DT, start=START, stop=STOP, method=method, reps=30,
-            rng=82, **kwargs,
+            t1, t2, dt=DT, start=START, stop=STOP, null=null, reps=30, rng=82,
         )
         np.testing.assert_array_equal(a, b)
         assert not np.array_equal(a, c)
@@ -316,26 +318,15 @@ def test_surrogate_dist_invalid_inputs():
     with pytest.raises(ValueError, match="within"):
         sttc_surrogate_dist(t1, np.append(t2, STOP + 1.0), **base)
     with pytest.raises(ValueError, match="two spikes"):
-        sttc_surrogate_dist(
-            np.array([1.0]),
-            t2,
-            method="isi_shuffle",
-            **{k: v for k, v in base.items() if k != "method"},
-        )
-    with pytest.raises(ValueError, match="Unknown method"):
-        sttc_surrogate_dist(
-            t1, t2, method="bogus", **{k: v for k, v in base.items() if k != "method"}
-        )
+        sttc_surrogate_dist(np.array([1.0]), t2, null="isi_shuffle", **base)
+    with pytest.raises(ValueError, match="Unknown null model"):
+        sttc_surrogate_dist(t1, t2, null="bogus", **base)
     with pytest.raises(ValueError, match="min_shift"):
         sttc_surrogate_dist(
-            t1, t2, method="circular_shift", min_shift=60.0,
-            **{k: v for k, v in base.items() if k != "method"},
+            t1, t2, null=CircularShiftNull(min_shift=60.0), **base
         )
     with pytest.raises(ValueError, match="refractory"):
-        sttc_surrogate_dist(
-            t1, t2, refractory_1=0.5,
-            **{k: v for k, v in base.items() if k != "refractory_1"},
-        )
+        sttc_surrogate_dist(t1, t2, null=PoissonNull(refractory_1=0.5), **base)
 
 
 def test_parallel_kernels_match_single_sttc():
@@ -396,7 +387,7 @@ def test_surrogate_support_values():
     t2 = np.array([25, 75, 200, 410, 640, 830, 975], dtype=np.int64)
     # integer circular shifts: floor(span - min_shift) - ceil(min_shift) + 1
     support = surrogate_support(
-        t1, t2, dt=5.0, start=0, stop=1000, method="circular_shift", min_shift=5
+        t1, t2, dt=5.0, start=0, stop=1000, null=CircularShiftNull(min_shift=5)
     )
     assert support == 991
     # float spike times: a continuum of shifts
@@ -404,13 +395,13 @@ def test_surrogate_support_values():
         t1.astype(float), t2.astype(float), dt=5.0, start=0.0, stop=1000.0
     ) == np.inf
     # continuous nulls
-    assert surrogate_support(t1, t2, dt=5.0, start=0, stop=1000, method="poisson") == np.inf
-    assert surrogate_support(t1, t2, dt=5.0, start=0, stop=1000, method="jitter") == np.inf
+    assert surrogate_support(t1, t2, dt=5.0, start=0, stop=1000, null="poisson") == np.inf
+    assert surrogate_support(t1, t2, dt=5.0, start=0, stop=1000, null="jitter") == np.inf
     # isi_shuffle: multiset permutation counts of both IEI sequences
     a = np.array([0, 1, 2, 4], dtype=np.int64)  # IEIs [1, 1, 2] -> 3! / 2! = 3
     b = np.array([0, 1, 3, 6], dtype=np.int64)  # IEIs [1, 2, 3] -> 3! = 6
     assert (
-        surrogate_support(a, b, dt=1.0, start=0, stop=10, method="isi_shuffle") == 18
+        surrogate_support(a, b, dt=1.0, start=0, stop=10, null="isi_shuffle") == 18
     )
 
 
@@ -419,7 +410,7 @@ def test_surrogate_dist_warns_when_reps_exceed_support():
     t2 = np.array([2, 15, 33, 51, 66, 84, 99], dtype=np.int64)
     with pytest.warns(UserWarning, match="distinct surrogates"):
         sttc_surrogate_dist(
-            t1, t2, dt=2.0, start=0, stop=100, method="circular_shift",
+            t1, t2, dt=2.0, start=0, stop=100, null="circular_shift",
             reps=200, rng=1,
         )
     # support-satisfying draws and continuous nulls must stay silent
@@ -428,12 +419,110 @@ def test_surrogate_dist_warns_when_reps_exceed_support():
     with _warnings.catch_warnings():
         _warnings.simplefilter("error")
         sttc_surrogate_dist(
-            t1, t2, dt=2.0, start=0, stop=100, method="circular_shift",
+            t1, t2, dt=2.0, start=0, stop=100, null="circular_shift",
             reps=50, rng=1,
         )
         sttc_surrogate_dist(
-            t1, t2, dt=2.0, start=0, stop=100, method="poisson", reps=200, rng=1
+            t1, t2, dt=2.0, start=0, stop=100, null="poisson", reps=200, rng=1
         )
+
+
+def test_null_configs_and_name_strings_agree():
+    # the config classes and their name strings drive identical code paths
+    t1, t2 = _two_trains()
+    for name, config in (
+        ("poisson", PoissonNull()),
+        ("isi_shuffle", ISIShuffleNull()),
+        ("circular_shift", CircularShiftNull()),
+        ("jitter", JitterNull()),
+    ):
+        a = sttc_surrogate_dist(
+            t1, t2, dt=DT, start=START, stop=STOP, null=name, reps=15, rng=93
+        )
+        b = sttc_surrogate_dist(
+            t1, t2, dt=DT, start=START, stop=STOP, null=config, reps=15, rng=93
+        )
+        np.testing.assert_array_equal(a, b)
+
+
+def test_null_configs_carry_only_their_own_parameters():
+    # each config rejects other nulls' parameters at construction, so
+    # irrelevant values can no longer be passed and silently ignored
+    with pytest.raises(TypeError):
+        JitterNull(min_shift=0.5)
+    with pytest.raises(TypeError):
+        PoissonNull(jitter_window=0.1)
+    with pytest.raises(TypeError):
+        CircularShiftNull(refractory_1=0.001)
+
+
+def test_old_style_flat_kwargs_are_gone():
+    # the flat surrogate kwargs were removed; old-style calls must fail loudly
+    t1, t2 = _two_trains()
+    base = dict(dt=DT, start=START, stop=STOP)
+    with pytest.raises(TypeError):
+        sttc_surrogate_dist(t1, t2, method="poisson", **base)
+    with pytest.raises(TypeError):
+        sttc_surrogate_dist(t1, t2, gen_type="lognormal", **base)
+    with pytest.raises(TypeError):
+        sttc_surrogate_dist(t1, t2, jitter_window=0.1, **base)
+    with pytest.raises(TypeError):
+        sttc_significance(t1, t2, min_shift=0.5, **base)
+    with pytest.raises(TypeError):
+        sttc_significance(t1, t2, refractory_1=0.001, **base)
+
+
+def test_unknown_null_name_raises():
+    t1, t2 = _two_trains()
+    base = dict(dt=DT, start=START, stop=STOP)
+    with pytest.raises(ValueError, match="Unknown null model"):
+        sttc_surrogate_dist(t1, t2, null="bogus", **base)
+    with pytest.raises(ValueError, match="Unknown null model"):
+        sttc_significance(t1, t2, null="bogus", **base)
+    with pytest.raises(ValueError, match="Unknown null model"):
+        surrogate_support(t1, t2, null="bogus", **base)
+
+
+def test_null_config_must_be_a_null_model():
+    t1, t2 = _two_trains()
+    with pytest.raises(TypeError, match="null must be"):
+        sttc_surrogate_dist(t1, t2, dt=DT, start=START, stop=STOP, null=object())
+
+
+def test_jitter_null_default_window_is_four_dt():
+    t1, t2 = _two_trains()
+    a = sttc_surrogate_dist(
+        t1, t2, dt=DT, start=START, stop=STOP, null="jitter", reps=20, rng=91
+    )
+    b = sttc_surrogate_dist(
+        t1,
+        t2,
+        dt=DT,
+        start=START,
+        stop=STOP,
+        null=JitterNull(window=4 * DT),
+        reps=20,
+        rng=91,
+    )
+    np.testing.assert_array_equal(a, b)
+
+
+def test_circular_shift_null_default_min_shift_is_dt():
+    t1, t2 = _two_trains()
+    a = sttc_surrogate_dist(
+        t1, t2, dt=DT, start=START, stop=STOP, null="circular_shift", reps=20, rng=92
+    )
+    b = sttc_surrogate_dist(
+        t1,
+        t2,
+        dt=DT,
+        start=START,
+        stop=STOP,
+        null=CircularShiftNull(min_shift=DT),
+        reps=20,
+        rng=92,
+    )
+    np.testing.assert_array_equal(a, b)
 
 
 def test_csm_tail_boundaries():
