@@ -1335,8 +1335,9 @@ class SpkManager(AcqManager):
         """Pairwise STTC between all clusters with the numba implementation.
 
         The STTC is only interpretable while the tiles of both trains cover
-        a modest fraction of the analysis window; keep ``dt`` small enough
-        that both trains tile well under half of the window.
+        a modest fraction of the analysis window; with a large ``dt`` (or
+        very dense units) the coverage saturates and the coefficient becomes
+        ``nan`` (unmeasurable) instead of a spuriously perfect value.
 
         Args:
             dt (float, optional): Coincidence window in ``output_type``

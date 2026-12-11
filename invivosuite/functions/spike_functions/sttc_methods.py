@@ -53,23 +53,41 @@ def run_T(
     start: Union[float, int],
     stop: Union[float, int],
 ) -> float:
-    i = 0
-    time_A = 2 * spk_train.size * dt
-    if spk_train.size == 1:
-        if spk_train[0] - start < dt:
-            time_A = time_A - start + spk_train[0] - dt
-        elif (spk_train[0] + dt) > stop:
-            time_A = time_A - spk_train[0] - dt + stop
-    else:
-        for i in range(0, spk_train.size - 1):
-            diff = spk_train[i + 1] - spk_train[i]
-            if diff < (2 * dt):
-                time_A = time_A - 2 * dt + diff
-        if (spk_train[0] - start) < dt:
-            time_A = time_A - start + spk_train[0] - dt
-        if (stop - spk_train[-1]) < dt:
-            time_A = time_A - spk_train[-1] - dt + stop
-    return time_A
+    """Total time inside ``[start, stop]`` covered by the spikes' tiles.
+
+    Each spike tiles ``[t - dt, t + dt]``; the return value is the exact
+    measure of the union of all tiles clipped to the analysis window, i.e.
+    the numerator of the T statistic of Cutts & Eglen (2014). Overlapping
+    tiles are counted once and tiles hanging past the window edges are
+    clipped, so the result never exceeds ``stop - start`` (the original C
+    port applied only one edge clamp for single-spike trains and could
+    return more than the window length). ``spk_train`` must be sorted
+    ascending, as every caller in this package guarantees.
+    """
+    if spk_train.size == 0:
+        return 0.0
+    total = 0.0
+    chain_start = spk_train[0] - dt
+    if chain_start < start:
+        chain_start = start
+    chain_end = spk_train[0] + dt
+    if chain_end > stop:
+        chain_end = stop
+    for i in range(1, spk_train.size):
+        tile_start = spk_train[i] - dt
+        if tile_start < start:
+            tile_start = start
+        tile_end = spk_train[i] + dt
+        if tile_end > stop:
+            tile_end = stop
+        if tile_start > chain_end:
+            total += chain_end - chain_start
+            chain_start = tile_start
+            chain_end = tile_end
+        elif tile_end > chain_end:
+            chain_end = tile_end
+    total += chain_end - chain_start
+    return total
 
 
 @njit()
@@ -80,48 +98,81 @@ def sttc(
     start: float | int,
     stop: float | int,
 ) -> tuple[float | int, int, int, int, int]:
-    """This is a Numba accelerated version of spike timing tiling coefficient.
-    It is faster than Elephants version by about 50 times. This adds up when
-    there are 10000+ comparisons to make. This function can run using unsigned ints
-    which is the most numerically precise.
+    """Numba-accelerated spike time tiling coefficient (Cutts & Eglen 2014).
+
+    About 50x faster than the Elephant implementation, which matters when
+    thousands of unit pairs are compared. Both spike trains must be sorted
+    ascending and lie inside ``[start, stop]``.
+
+    The index is
+    ``0.5 * (PA - TB) / (1 - PA * TB) + 0.5 * (PB - TA) / (1 - PB * TA)``
+    where PA is the proportion of spikes in train 1 within ``dt`` of ANY
+    spike in train 2 (each spike counted at most once, as in the original C
+    code) and TA the proportion of the window covered by train 1's ``dt``
+    tiles (exact union, see ``run_T``).
+
+    Saturation policy: when a train's tiles cover the whole window (T = 1),
+    the partner's P is forced to 1 and the affected half of the index is
+    0/0; that half is dropped and the informative half returned alone. When
+    both halves saturate, the coefficient is unmeasurable and ``nan`` is
+    returned - except for identical trains, which return the limiting value
+    1. Keep ``dt`` small enough that both trains tile well under half of
+    the window; near saturation the index amplifies sampling noise.
 
     Args:
-        spk_times_1 (np.ndarray): np.array of spike times
-        spk_times_2 (np.ndarray): np.array of spike times
-        dt (int, float): largest time difference at which two spikes can be considered
-        to co-occur
-        start (int, float): start of time to assess
-        stop (int, float): stop of time to assess, usually the length of the recording
+        spk_times_1 (np.ndarray): Sorted spike times of train 1.
+        spk_times_2 (np.ndarray): Sorted spike times of train 2.
+        dt (int, float): Largest time difference at which two spikes can be
+            considered to co-occur.
+        start (int, float): Start of the time span to assess.
+        stop (int, float): End of the time span to assess, usually the
+            length of the recording.
 
     Returns:
-        float: spike time tiling coefficient
-        int: number of spikes in spk_times_1 that occur within dt of spikes spk_times_2
-        int: number of spikes in spk_times_1 that occur before spikes spk_times_2
-        int: number of spikes in spk_times_2 that occur within dt of spikes spk_times_1
-        int: number of spikes in spk_times_2 that occur before spikes spk_times_1
+        float: Spike time tiling coefficient (``nan`` if unmeasurable).
+        int: Number of spikes in spk_times_1 within dt of spikes in
+            spk_times_2.
+        int: Number of spikes in spk_times_1 that occur before their matched
+            spike in spk_times_2.
+        int: Number of spikes in spk_times_2 within dt of spikes in
+            spk_times_1.
+        int: Number of spikes in spk_times_2 that occur before their matched
+            spike in spk_times_1.
     """
     if spk_times_1.size == 0 or spk_times_2.size == 0:
         return 0.0, 0, 0, 0, 0
-    else:
-        dt = float(dt)
-        t = stop - start
-        tA = run_T(spk_times_1, dt, start, stop)
-        tA = float(tA) / float(t)
-        tB = run_T(spk_times_2, dt, start, stop)
-        tB = float(tB) / float(t)
-        pA_a, kA = run_P(spk_times_1, spk_times_2, dt)
-        pA = float(pA_a) / float(spk_times_1.size)
-        pB_b, kB = run_P(spk_times_2, spk_times_1, dt)
-        pB = float(pB_b) / float(spk_times_2.size)
-        if (pA * tB) == 1 and (pB * tA) == 1:
+    dt = float(dt)
+    t = stop - start
+    tA = run_T(spk_times_1, dt, start, stop)
+    tA = float(tA) / float(t)
+    tB = run_T(spk_times_2, dt, start, stop)
+    tB = float(tB) / float(t)
+    pA_a, kA = run_P(spk_times_1, spk_times_2, dt)
+    pA = float(pA_a) / float(spk_times_1.size)
+    pB_b, kB = run_P(spk_times_2, spk_times_1, dt)
+    pB = float(pB_b) / float(spk_times_2.size)
+    # A saturated T forces the opposite P to 1, which turns that half of
+    # the index into 0/0. One saturated half is dropped (the other half is
+    # informative); two saturated halves are unmeasurable except for
+    # identical trains, whose limiting value is 1.
+    if pA * tB == 1 and pB * tA == 1:
+        same = spk_times_1.size == spk_times_2.size
+        if same:
+            for i in range(spk_times_1.size):
+                if spk_times_1[i] != spk_times_2[i]:
+                    same = False
+                    break
+        if same:
             index = 1.0
-        elif (pA * tB) == 1:
-            index = 0.5 + 0.5 * (pB - tA) / (1 - pB * tA)
-        elif (pB * tA) == 1:
-            index = 0.5 + 0.5 * (pA - tB) / (1 - pA * tB)
         else:
-            index = 0.5 * (pA - tB) / (1 - tB * pA) + 0.5 * (pB - tA) / (1 - tA * pB)
-        return index, pA_a, kA, pB_b, kB
+            index = np.nan
+    elif pA * tB == 1:
+        index = (pB - tA) / (1 - pB * tA)
+    elif pB * tA == 1:
+        index = (pA - tB) / (1 - pA * tB)
+    else:
+        index = 0.5 * (pA - tB) / (1 - tB * pA) + 0.5 * (pB - tA) / (1 - tA * pB)
+    return index, pA_a, kA, pB_b, kB
 
 
 # Maximum working-set size (bytes) of the temporary matrices built per chunk of
@@ -281,6 +332,17 @@ def _prepare_surrogates(
     start = float(start)
     stop = float(stop)
     span = stop - start
+
+    # A train whose tiles cover the whole window forces the partner train's
+    # P to 1, which makes the STTC itself 0/0; surrogate nulls built on such
+    # a pair are meaningless. Fail fast instead of returning degenerate
+    # values (run_T computes the coverage).
+    if run_T(t1, dt, start, stop) >= span or run_T(t2, dt, start, stop) >= span:
+        raise ValueError(
+            "Tile coverage saturates the analysis window (T = 1) for at "
+            "least one train: the STTC is unmeasurable at this dt. Use a "
+            "smaller dt or a shorter analysis window."
+        )
 
     if method == "poisson":
         params = []

@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 
 from invivosuite.functions.spike_functions.sttc_methods import (
+    run_T,
     sttc,
     sttc_significance,
     sttc_surrogate_dist,
@@ -581,3 +582,147 @@ def test_sttc_significance_unconditional_level():
         )
         rejects += res.decision == "reject"
     assert rejects <= 12  # expected ~ alpha * sims = 5
+
+
+# --------------------------------------------------------------- STTC core
+
+
+def _oracle_coverage(times, dt, start, stop):
+    """Ground truth for T: exact measure of union([t - dt, t + dt]) clipped
+    to the window (slow, transparent interval sweep)."""
+    covered = 0.0
+    chain_start = None
+    chain_end = None
+    for t in np.sort(np.asarray(times, dtype=np.float64)):
+        s = max(t - dt, start)
+        e = min(t + dt, stop)
+        if chain_end is None or s > chain_end:
+            if chain_end is not None:
+                covered += chain_end - chain_start
+            chain_start, chain_end = s, e
+        else:
+            chain_end = max(chain_end, e)
+    if chain_end is not None:
+        covered += chain_end - chain_start
+    return covered
+
+
+def _oracle_hits(train, other, dt):
+    """Number of spikes in ``train`` within dt of ANY spike in ``other``."""
+    hits = 0
+    for t in np.asarray(train, dtype=np.float64):
+        if np.any(np.abs(np.asarray(other, dtype=np.float64) - t) <= dt):
+            hits += 1
+    return hits
+
+
+def test_run_T_matches_exact_tile_union():
+    # randomized differential against the definition, including dense trains
+    # with heavily overlapping tiles and single-spike trains
+    rng = np.random.default_rng(5)
+    for _ in range(300):
+        span = float(rng.uniform(50.0, 200.0))
+        start, stop = 0.0, span
+        n = int(rng.integers(1, 40))
+        times = np.sort(rng.uniform(start, start + 0.9 * span, n))
+        dt = float(rng.uniform(0.01 * span, 0.6 * span))
+        exact = run_T(np.ascontiguousarray(times), dt, start, stop)
+        assert exact == pytest.approx(_oracle_coverage(times, dt, start, stop))
+
+
+def test_run_T_single_spike_overhang_regression():
+    # a tile overhanging BOTH window edges must clamp to the window; the
+    # original Cutts C code applied only one clamp here and returned 1100
+    assert run_T(np.array([500.0]), 600.0, 0.0, 1000.0) == pytest.approx(1000.0)
+    assert run_T(np.array([100.0]), 200.0, 0.0, 1000.0) == pytest.approx(300.0)
+    assert run_T(np.array([900.0]), 200.0, 0.0, 1000.0) == pytest.approx(300.0)
+
+
+def test_sttc_matches_definition_oracle():
+    # the numba STTC must reproduce the Cutts & Eglen (2014) definition:
+    # P counts each spike at most once ("any" match) and T is the exact tile
+    # union. Cases at the saturation boundary are skipped; the saturation
+    # policy itself is pinned by the dedicated tests below.
+    rng = np.random.default_rng(11)
+    for _ in range(150):
+        span = float(rng.uniform(20.0, 200.0))
+        start, stop = 0.0, span
+        n1 = int(rng.integers(1, 40))
+        n2 = int(rng.integers(1, 40))
+        t1 = np.sort(rng.uniform(start, stop, n1))
+        t2 = np.sort(rng.uniform(start, stop, n2))
+        dt = float(rng.uniform(0.01 * span, 0.6 * span))
+        index, nab1, _, nab2, _ = sttc(
+            np.ascontiguousarray(t1), np.ascontiguousarray(t2), dt, start, stop
+        )
+        nab1_oracle = _oracle_hits(t1, t2, dt)
+        nab2_oracle = _oracle_hits(t2, t1, dt)
+        assert nab1 == nab1_oracle
+        assert nab2 == nab2_oracle
+        pa = nab1_oracle / n1
+        pb = nab2_oracle / n2
+        ta = _oracle_coverage(t1, dt, start, stop) / span
+        tb = _oracle_coverage(t2, dt, start, stop) / span
+        if abs(pa * tb - 1.0) < 1e-9 or abs(pb * ta - 1.0) < 1e-9:
+            continue
+        expected = (
+            0.5 * (pa - tb) / (1 - pa * tb) + 0.5 * (pb - ta) / (1 - pb * ta)
+        )
+        assert np.isfinite(index)
+        assert index == pytest.approx(expected, abs=1e-12)
+
+
+def test_sttc_identical_trains_are_one_even_when_saturated():
+    train = np.array([10.0, 90.0])
+    index = sttc(train, train.copy(), dt=60.0, start=0.0, stop=100.0)[0]
+    assert index == 1.0
+
+
+def test_sttc_saturated_independent_trains_are_unmeasurable():
+    # once a train's tiles cover the window, its partner's P = 1 is forced
+    # rather than observed; two saturated halves are 0/0 and must not be
+    # reported as perfect synchrony (the old guard returned 1.0 here)
+    a = np.array([10.0, 30.0, 50.0, 70.0, 90.0])
+    b = np.array([20.0, 40.0, 60.0, 80.0])
+    assert np.isnan(sttc(a, b, dt=60.0, start=0.0, stop=100.0)[0])
+
+
+def test_sttc_single_saturated_half_dropped():
+    # B tiles the whole window (TB = 1, PA forced to 1) while A does not:
+    # the unmeasurable A-half is dropped and the informative B-half returned
+    # (the old guard scored the saturated half as +1 and averaged)
+    a = np.array([10.0, 90.0])
+    b = np.array([10.0, 30.0, 50.0, 70.0, 90.0])
+    pa = _oracle_hits(a, b, 25.0) / a.size
+    pb = _oracle_hits(b, a, 25.0) / b.size
+    ta = _oracle_coverage(a, 25.0, 0.0, 100.0) / 100.0
+    tb = _oracle_coverage(b, 25.0, 0.0, 100.0) / 100.0
+    assert pa == 1.0 and tb == 1.0 and ta < 1.0
+    expected = (pb - ta) / (1 - pb * ta)
+    index = sttc(a, b, dt=25.0, start=0.0, stop=100.0)[0]
+    assert index == pytest.approx(expected)
+
+
+def test_sttc_perfect_dyssynchrony_floor():
+    # P_A = P_B = 0 attains the pair's minimum -(TA + TB) / 2; -1 itself is
+    # unreachable for non-degenerate trains (roadmap/sttc-cleanup.md)
+    a = np.arange(1.0, 20.0, 2.0)
+    b = np.arange(61.0, 80.0, 2.0)
+    index, pa, _, pb, _ = sttc(a, b, dt=1.0, start=0.0, stop=100.0)
+    ta = _oracle_coverage(a, 1.0, 0.0, 100.0) / 100.0
+    tb = _oracle_coverage(b, 1.0, 0.0, 100.0) / 100.0
+    assert pa == 0 and pb == 0
+    assert index == pytest.approx(-(ta + tb) / 2)
+
+
+def test_surrogate_entry_points_reject_saturated_coverage():
+    # a saturated pair has a degenerate STTC, so the surrogate machinery
+    # must fail fast instead of building a meaningless null
+    a = np.array([10.0, 30.0, 50.0, 70.0, 90.0])
+    b = np.array([20.0, 40.0, 60.0, 80.0])
+    with pytest.raises(ValueError, match="saturat"):
+        sttc_surrogate_dist(a, b, dt=60.0, start=0.0, stop=100.0, reps=10, rng=1)
+    with pytest.raises(ValueError, match="saturat"):
+        sttc_significance(a, b, dt=60.0, start=0.0, stop=100.0, rng=1)
+    with pytest.raises(ValueError, match="saturat"):
+        surrogate_support(a, b, dt=60.0, start=0.0, stop=100.0)
