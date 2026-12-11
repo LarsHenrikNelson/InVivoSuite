@@ -153,6 +153,11 @@ It intentionally avoids `neo`/`quantities` unit arrays — everything is plain N
 - The phase convention of the synthetic laminar data: gamma is built as
   `A*sin(phase)`, so its analytic phase is `phase - pi/2` — align conventions
   when asserting phase recovery (see `tests/test_csd_wiring.py`).
+- The STTC (`sttc` in `functions/spike_functions/sttc_methods.py`) is the
+  single (numba) implementation: it assumes sorted spike trains, returns
+  `nan` when tile coverage saturates the window (T = 1 makes the index 0/0),
+  and its attainable minimum is `-(T_A + T_B) / 2`, never -1 (lineage and
+  derivations: `roadmap/sttc-cleanup.md`).
 
 ## Roadmap
 
