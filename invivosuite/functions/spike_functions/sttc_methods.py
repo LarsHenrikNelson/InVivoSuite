@@ -214,9 +214,8 @@ def _renewal_chunk(rows, n_est, params, start, stop, rng):
         n_est (int): Column budget of the draw matrix. Generously above the
             expected spike count; rows that never reach ``stop`` are redrawn
             with a larger budget.
-        params (tuple[str, float, float]): ``(kind, a, b)`` IEI parameters from
-            ``_prepare_surrogates``. "shiftexp" draws ``a + Exp(b)``
-            intervals, "lognormal" draws ``LogNormal(a, b)``.
+        params (tuple[float, float]): ``(loc, scale)`` IEI parameters from
+            ``_prepare_surrogates``: intervals are ``loc + Exp(scale)``.
         start (float): Start of the analysis window.
         stop (float): End of the analysis window.
         rng (np.random.Generator): Generator for the draws.
@@ -225,14 +224,11 @@ def _renewal_chunk(rows, n_est, params, start, stop, rng):
         tuple[np.ndarray, np.ndarray]: The ``(rows, n_est)`` matrix of cumsum
         spike times and the number of spikes inside ``[start, stop)`` per row.
     """
-    kind, a, b = params
+    loc, scale = params
     for _ in range(60):
-        if kind == "shiftexp":
-            mat = np.cumsum(rng.exponential(b, (rows, n_est)), axis=1)
-            if a > 0.0:
-                mat += a * np.arange(1, n_est + 1)
-        else:
-            mat = np.cumsum(rng.lognormal(a, b, (rows, n_est)), axis=1)
+        mat = np.cumsum(rng.exponential(scale, (rows, n_est)), axis=1)
+        if loc > 0.0:
+            mat += loc * np.arange(1, n_est + 1)
         mat += start
         counts = (mat < stop).sum(axis=1)
         if counts.min() == 0:
@@ -308,7 +304,6 @@ def _prepare_surrogates(
     method: str,
     refractory_1: float | None = None,
     refractory_2: float | None = None,
-    gen_type: Literal["poisson", "lognormal"] = "poisson",
     min_shift: float | None = None,
     jitter_window: float | None = None,
 ) -> _Prep:
@@ -348,38 +343,23 @@ def _prepare_surrogates(
         params = []
         for times, refractory in ((t1, refractory_1), (t2, refractory_2)):
             rate = times.size / span
-            if gen_type == "poisson":
-                if refractory is None:
-                    if times.size < 2:
-                        raise ValueError(
-                            "Auto-fitting the refractory period needs at least "
-                            "two spikes per train; pass refractory explicitly."
-                        )
-                    loc = float(np.min(np.diff(times)))
-                else:
-                    loc = float(refractory)
-                if loc < 0:
-                    raise ValueError("The refractory period cannot be negative.")
-                if loc >= 1.0 / rate:
+            if refractory is None:
+                if times.size < 2:
                     raise ValueError(
-                        f"The refractory period ({loc}) must be smaller than "
-                        f"1 / rate ({1.0 / rate}) to keep a positive scale."
+                        "Auto-fitting the refractory period needs at least "
+                        "two spikes per train; pass refractory explicitly."
                     )
-                params.append(("shiftexp", loc, 1.0 / rate - loc))
-            elif gen_type == "lognormal":
-                if refractory is not None:
-                    raise ValueError(
-                        "Refractory is only supported for gen_type='poisson'."
-                    )
-                if times.size < 3:
-                    raise ValueError(
-                        "Lognormal rate matching needs at least three spikes "
-                        "per train."
-                    )
-                sigma = float(np.std(np.log(np.diff(times))))
-                params.append(("lognormal", -np.log(rate) - sigma**2 / 2, sigma))
+                loc = float(np.min(np.diff(times)))
             else:
-                raise ValueError("gen_type must be 'poisson' or 'lognormal'.")
+                loc = float(refractory)
+            if loc < 0:
+                raise ValueError("The refractory period cannot be negative.")
+            if loc >= 1.0 / rate:
+                raise ValueError(
+                    f"The refractory period ({loc}) must be smaller than "
+                    f"1 / rate ({1.0 / rate}) to keep a positive scale."
+                )
+            params.append((loc, 1.0 / rate - loc))
         n_est_1 = int(np.ceil(t1.size + 4 * np.sqrt(max(t1.size, 1.0))) + 10)
         n_est_2 = int(np.ceil(t2.size + 4 * np.sqrt(max(t2.size, 1.0))) + 10)
         return _Prep(
@@ -589,7 +569,6 @@ def sttc_surrogate_dist(
     rng: int | np.random.Generator | None = None,
     refractory_1: float | None = None,
     refractory_2: float | None = None,
-    gen_type: Literal["poisson", "lognormal"] = "poisson",
     min_shift: float | None = None,
     jitter_window: float | None = None,
 ) -> np.ndarray:
@@ -604,13 +583,11 @@ def sttc_surrogate_dist(
     non-empty. The four null models are:
 
     - "poisson": both trains are regenerated as independent (optionally
-      dead-time shifted) renewal processes with the observed rates. With
-      ``gen_type="poisson"`` the IEIs are exponential with mean ``1 / rate``;
-      a refractory of None auto-fits the dead time as the minimum observed IEI
-      (the exact location MLE of the shifted exponential), an explicit value
-      keeps the mean IEI at ``1 / rate``. With ``gen_type="lognormal"`` the
-      IEIs are lognormal with the observed ``sigma = std(log(IEI))`` and mean
-      ``1 / rate`` (no refractory).
+      dead-time shifted) renewal processes with the observed rates. The IEIs
+      are exponential with mean ``1 / rate``; a refractory of None auto-fits
+      the dead time as the minimum observed IEI (the exact location MLE of
+      the shifted exponential), an explicit value keeps the mean IEI at
+      ``1 / rate``.
     - "isi_shuffle": both trains keep their observed IEIs, permuted
       independently and anchored at the observed first spike. Destroys
       synchrony but not the IEI distribution; does not preserve rate
@@ -644,8 +621,6 @@ def sttc_surrogate_dist(
         refractory_2 (float | None, optional): Refractory period of the
             "poisson" method for train 2; None auto-fits the minimum IEI.
             Defaults to None.
-        gen_type (Literal["poisson", "lognormal"], optional): IEI distribution
-            of the "poisson" method. Defaults to "poisson".
         min_shift (float | None, optional): Smallest circular shift; None
             defaults to dt. Defaults to None.
         jitter_window (float | None, optional): Width of the jitter window;
@@ -665,7 +640,6 @@ def sttc_surrogate_dist(
         method,
         refractory_1=refractory_1,
         refractory_2=refractory_2,
-        gen_type=gen_type,
         min_shift=min_shift,
         jitter_window=jitter_window,
     )
@@ -830,7 +804,6 @@ def sttc_significance(
     rng: int | np.random.Generator | None = None,
     refractory_1: float | None = None,
     refractory_2: float | None = None,
-    gen_type: Literal["poisson", "lognormal"] = "poisson",
     min_shift: float | None = None,
     jitter_window: float | None = None,
     chunk_reps: int = 128,
@@ -890,8 +863,6 @@ def sttc_significance(
         refractory_2 (float | None, optional): Refractory period of the
             "poisson" null for train 2; None auto-fits the minimum IEI.
             Defaults to None.
-        gen_type (Literal["poisson", "lognormal"], optional): IEI distribution
-            of the "poisson" null. Defaults to "poisson".
         min_shift (float | None, optional): Smallest circular shift; None
             defaults to dt. Defaults to None.
         jitter_window (float | None, optional): Width of the jitter window;
@@ -929,7 +900,6 @@ def sttc_significance(
         method,
         refractory_1=refractory_1,
         refractory_2=refractory_2,
-        gen_type=gen_type,
         min_shift=min_shift,
         jitter_window=jitter_window,
     )

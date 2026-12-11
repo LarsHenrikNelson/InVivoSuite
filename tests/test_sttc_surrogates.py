@@ -267,26 +267,6 @@ def test_unit_invariance_of_the_null():
         np.testing.assert_allclose(dist_sec, dist_ms, rtol=1e-12, atol=1e-12)
 
 
-def test_poisson_lognormal_null():
-    t1, t2 = _two_trains()
-    dist = sttc_surrogate_dist(
-        t1, t2, dt=DT, start=START, stop=STOP, gen_type="lognormal", reps=50, rng=71
-    )
-    assert np.isfinite(dist).all()
-    with pytest.raises(ValueError, match="poisson"):
-        sttc_surrogate_dist(
-            t1,
-            t2,
-            dt=DT,
-            start=START,
-            stop=STOP,
-            gen_type="lognormal",
-            refractory_1=0.01,
-            reps=10,
-            rng=1,
-        )
-
-
 def test_seeded_reproducibility_of_the_null():
     t1, t2 = _two_trains()
     for method in METHODS:
