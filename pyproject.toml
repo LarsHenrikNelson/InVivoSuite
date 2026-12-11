@@ -21,7 +21,6 @@ dependencies = [
     "pyFFTW",
     "PyWavelets",
     "pyyaml",
-    "scikit-learn",
     "scipy",
     "Send2Trash",
     "statsmodels",
