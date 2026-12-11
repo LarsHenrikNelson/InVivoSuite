@@ -1328,11 +1328,36 @@ class SpkManager(AcqManager):
         dt: float = 25.0,
         start: int = 0,
         end: int = 0,
-        sttc_version: Literal["ivs", "elephant"] = "ivs",
         output_type: OUTPUT_TYPE = "ms",
         fs: float = 40000.0,
         accepted: bool = False,
     ):
+        """Pairwise STTC between all clusters with the numba implementation.
+
+        The STTC is only interpretable while the tiles of both trains cover
+        a modest fraction of the analysis window; keep ``dt`` small enough
+        that both trains tile well under half of the window.
+
+        Args:
+            dt (float, optional): Coincidence window in ``output_type``
+                units. Defaults to 25.0.
+            start (int, optional): Start of the analysis window in samples.
+                Defaults to 0.
+            end (int, optional): End of the analysis window in samples; 0
+                uses the recording end. Defaults to 0.
+            output_type (OUTPUT_TYPE, optional): Time unit of the output
+                values. Defaults to "ms".
+            fs (float, optional): Sample rate of the recording. Defaults to
+                40000.0.
+            accepted (bool, optional): Restrict to accepted units.
+                Defaults to False.
+
+        Returns:
+            dict: ``sttc``, ``cluster1_id``, ``cluster2_id``,
+            ``cluster1_size``, ``cluster2_size`` and the coincidence
+            diagnostics ``1_dt_2``, ``2_dt_1``, ``1_before_2`` and
+            ``2_before_1``.
+        """
         if end == 0:
             temp = self.end - self.start
         else:
@@ -1346,11 +1371,10 @@ class SpkManager(AcqManager):
         size = (n_clusters * (n_clusters - 1)) // 2
         sttc_data = np.zeros(size)
         cluster_ids_output = np.zeros((size, 4), dtype=int)
-        if sttc_version == "ivs":
-            num1dt_array = np.zeros(size, dtype=int)
-            num2dt_array = np.zeros(size, dtype=int)
-            num1_2_array = np.zeros(size, dtype=int)
-            num2_1_array = np.zeros(size, dtype=int)
+        num1dt_array = np.zeros(size, dtype=int)
+        num2dt_array = np.zeros(size, dtype=int)
+        num1_2_array = np.zeros(size, dtype=int)
+        num2_1_array = np.zeros(size, dtype=int)
 
         # Cache all the clusters so we don't have to call this more than once for each cluster.
         # Could probably make this a little bit faster but maybe not worth it.
@@ -1376,34 +1400,19 @@ class SpkManager(AcqManager):
                 )
                 indexes2 = cluster_dict[clust_id2]
 
-                if sttc_version == "ivs":
-                    sttc_index, num1dt, num1_2, num2dt, num2_1 = spkf.sttc(
-                        indexes1, indexes2, dt=dt, start=sttc_start, stop=sttc_end
-                    )
-                    num1dt_array[output_index] = num1dt
-                    num2dt_array[output_index] = num2dt
-                    num1_2_array[output_index] = num1_2
-                    num2_1_array[output_index] = num2_1
-                elif sttc_version == "elephant":
-                    sttc_index = spkf.sttc_ele(
-                        indexes1, indexes2, dt=dt, start=sttc_start, stop=sttc_end
-                    )
-                else:
-                    sttc_index = spkf.sttc_python(
-                        indexes1,
-                        indexes2,
-                        indexes1.size,
-                        indexes2.size,
-                        dt=dt,
-                        start=sttc_start,
-                        stop=sttc_end,
-                    )
+                sttc_index, num1dt, num1_2, num2dt, num2_1 = spkf.sttc(
+                    indexes1, indexes2, dt=dt, start=sttc_start, stop=sttc_end
+                )
 
                 sttc_data[output_index] = sttc_index
                 cluster_ids_output[output_index, 0] = clust_id1
                 cluster_ids_output[output_index, 1] = clust_id2
                 cluster_ids_output[output_index, 2] = indexes1.size
                 cluster_ids_output[output_index, 3] = indexes2.size
+                num1dt_array[output_index] = num1dt
+                num2dt_array[output_index] = num2dt
+                num1_2_array[output_index] = num1_2
+                num2_1_array[output_index] = num2_1
                 output_index += 1
 
         data = {}
@@ -1412,11 +1421,10 @@ class SpkManager(AcqManager):
         data["cluster2_id"] = cluster_ids_output[:, 1].flatten()
         data["cluster1_size"] = cluster_ids_output[:, 2].flatten()
         data["cluster2_size"] = cluster_ids_output[:, 3].flatten()
-        if sttc_version == "ivs":
-            data["1_before_2"] = num1_2_array
-            data["2_before_1"] = num2_1_array
-            data["1_dt_2"] = num1dt_array
-            data["2_dt_1"] = num2dt_array
+        data["1_before_2"] = num1_2_array
+        data["2_before_1"] = num2_1_array
+        data["1_dt_2"] = num1dt_array
+        data["2_dt_1"] = num2dt_array
         return data
 
     def compute_correlation(

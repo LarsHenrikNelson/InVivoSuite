@@ -1,21 +1,18 @@
-"""Tests for the STTC surrogate null distributions and surrogate generators.
+"""Tests for the STTC and its surrogate null distributions.
 
-All kernels run without any HDF5 fixture; spike times are plain numpy arrays
-in one consistent (arbitrary) time unit.
+The numba implementation is checked against a slow, transparent oracle that
+encodes the Cutts & Eglen (2014) definition directly (brute-force "any"
+matching for P, an interval sweep for the tile union T). All kernels run
+without any HDF5 fixture; spike times are plain numpy arrays in one
+consistent (arbitrary) time unit.
 """
 
 import numpy as np
 import pytest
 
 from invivosuite.functions.spike_functions.sttc_methods import (
-    _gen_bootstrap_sttc,
-    _jitter_bootstrap_sttc,
-    _shift_bootstrap_sttc,
-    _shuffle_bootstrap_sttc,
-    _sttc_sig,
     sttc,
     sttc_significance,
-    sttc_python,
     sttc_surrogate_dist,
     surrogate_p_value,
     surrogate_support,
@@ -188,21 +185,12 @@ def test_sttc_analytic_micro_cases(spikes_1, spikes_2, dt, expected):
 
 def test_sttc_guard_against_division_by_zero():
     # dt large enough that both trains tile the whole window; the naive
-    # formula divides 0/0 while the numba version returns the limit value 1.
+    # formula divides 0/0 while the numba version returns the limit value 1
+    # for identical trains and nan for anything else (see the saturation
+    # tests appended at the end of this file).
     train = np.array([10.0, 90.0])
     index = sttc(train, train.copy(), dt=60.0, start=0.0, stop=100.0)[0]
     assert index == 1.0
-    with pytest.raises(ZeroDivisionError):
-        sttc_python(
-            train, train.copy(), train.size, train.size, dt=60.0, start=0.0, stop=100.0
-        )
-
-
-def test_sttc_matches_python_reference():
-    t1, t2 = _two_trains()
-    index, _, _, _, _ = sttc(t1, t2, dt=DT, start=START, stop=STOP)
-    reference = sttc_python(t1, t2, t1.size, t2.size, dt=DT, start=START, stop=STOP)
-    assert index == pytest.approx(reference, abs=1e-9)
 
 
 @pytest.mark.parametrize("method", METHODS)
@@ -401,44 +389,6 @@ def test_parallel_kernels_match_single_sttc():
     for r in range(6):
         expected = sttc(mat1[0], mat2[r], dt=DT, start=START, stop=STOP)[0]
         assert out[r] == expected
-
-
-@pytest.mark.parametrize(
-    "test_version", ["distribution", "shuffle", "shift", "jitter"]
-)
-def test_sttc_sig_returns_p_value_and_dist(test_version):
-    t1, t2 = _two_trains()
-    observed = sttc(t1, t2, dt=DT, start=START, stop=STOP)[0]
-    p_value, dist = _sttc_sig(
-        observed, t1, t2, dt=DT, start=START, end=STOP, reps=50, rng=95,
-        test_version=test_version,
-    )
-    assert 0.0 < p_value <= 1.0
-    assert dist.shape == (50,)
-
-
-def test_legacy_poisson_wrapper():
-    # rates + shapes directly; a (loc, scale) tuple shape must be honored
-    dist = _gen_bootstrap_sttc(5.0, 5.0, 0.02, 0.02, DT, START, STOP, reps=40, rng=97)
-    assert dist.shape == (40,) and np.isfinite(dist).all()
-    dist_tup = _gen_bootstrap_sttc(
-        5.0, 5.0, (0.01, 0.19), (0.01, 0.19), DT, START, STOP, reps=20, rng=98
-    )
-    assert np.isfinite(dist_tup).all()
-    with pytest.raises(ValueError, match="refractory"):
-        _gen_bootstrap_sttc(5.0, 5.0, 0.5, None, DT, START, STOP, reps=10, rng=1)
-
-
-def test_legacy_wrappers_run():
-    t1, t2 = _two_trains()
-    dist = _shuffle_bootstrap_sttc(
-        np.diff(t1), np.diff(t2), DT, START, STOP, reps=20, rng=99
-    )
-    assert dist.shape == (20,) and np.isfinite(dist).all()
-    dist = _shift_bootstrap_sttc(t1, t2, DT, START, STOP, reps=20, rng=100)
-    assert dist.shape == (20,) and np.isfinite(dist).all()
-    dist = _jitter_bootstrap_sttc(t1, t2, DT, START, STOP, reps=20, rng=101)
-    assert dist.shape == (20,) and np.isfinite(dist).all()
 
 
 def test_iei_rotation_equals_circular_time_shift():

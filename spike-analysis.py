@@ -172,7 +172,7 @@ for pair0, pair1 in spk_acq_pair:
     out_path.mkdir(parents=True, exist_ok=True)
 
     sttc_temp = acq_manager.compute_sttc(
-        dt=dt, output_type="ms", fs=40000.0, sttc_version="ivs"
+        dt=dt, output_type="ms", fs=40000.0
     )
     sttc_df = pd.DataFrame(sttc_temp)
     sttc_df.to_csv(
