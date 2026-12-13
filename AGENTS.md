@@ -60,6 +60,12 @@ It intentionally avoids `neo`/`quantities` unit arrays — everything is plain N
     `simulation/` (Izhikevich; synthetic laminar data), `filter_functions.py`,
     `signal_functions.py`, `circular_stats.py`. Subpackages re-export selected names
     in their `__init__.py`.
+  - `surrogates.py` — statistic-agnostic spike-train surrogate machinery: the null
+    configs (`PoissonNull`/`ISIShuffleNull`/`CircularShiftNull`/`JitterNull`), batched
+    train generation (`SurrogateStream`), support counting, add-one MC p-values and
+    the CSM sequential test (`sequential_mc_test`). Consumers plug in their own
+    statistic: `spike_functions.sttc_methods` (STTC) and the PPC circular-shift null
+    in `spike_lfp_functions.spike_phase`.
 - `invivosuite/csd/` — kCSD current-source-density (ported from Elephant's
   `current_source_density_src`, BSD-3, by Chintaluri & Czerwinski; vectorized,
   plain NumPy, no `quantities`). `KCSD2D` is the primary entry point; `KCSD1D`
@@ -158,6 +164,23 @@ It intentionally avoids `neo`/`quantities` unit arrays — everything is plain N
   `nan` when tile coverage saturates the window (T = 1 makes the index 0/0),
   and its attainable minimum is `-(T_A + T_B) / 2`, never -1 (lineage and
   derivations: `roadmap/sttc-cleanup.md`).
+- The surrogate-null machinery lives in `functions/surrogates.py` and is
+  statistic-agnostic; `sttc_methods` and the PPC null are thin consumers.
+  Seeded surrogate draws are pinned bit-identical to the pre-extraction API
+  by `tests/data/sttc_surrogate_baselines.npz` — do not reorder rng calls in
+  the generation code, and do not unify it with the scalar generators in
+  `synthetic_spike_train.py` (they consume the rng differently).
+- The PPC surrogate null (`ppc_surrogate_dist`/`ppc_significance` in
+  `spike_lfp_functions/spike_phase.py`) shifts spike bins on the phase-trace
+  grid: shifting spikes by `k * nperseg` samples equals rolling the trace by
+  `k` bins. Support is always finite (`n_bins - 2 * min_shift + 1`);
+  `min_shift=None` auto-fits one dominant cycle (median unwrapped slope). A
+  pure stationary tone makes every shift an exact re-alignment (pairwise
+  phase differences are shift-invariant) and degenerates the null — test
+  traces need frequency drift/amplitude modulation, as real phase traces
+  have. Only the circular shift is accepted for PPC; the renewal/isi/jitter
+  nulls regenerate or dither the train and confound coupling with firing
+  pattern.
 
 ## Roadmap
 
