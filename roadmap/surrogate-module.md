@@ -98,9 +98,11 @@ makes the PPC null a thin consumer instead of a second copy.
   randomizing for quasi-periodic traces; the Phase 4 coherence rule scales
   the auto minimum shift with exactly that near-periodicity (weakly
   modulated traces demand several cycles), and a pure stationary tone is
-  refused outright instead of silently building a degenerate null. A
-  possible future refinement (unscheduled): exclude the neighborhoods of
-  all period multiples from the admissible shift set, not just the lower
-  bound.
+  refused outright instead of silently building a degenerate null.
+  Follow-up refinements under consideration (tracked in `ROADMAP.md`):
+  exclude the neighborhoods of all period multiples from the admissible
+  shift set (not just the lower bound); wire surrogate p-values into the
+  `spike_phase()`/`csd_spike_phase()` manager outputs; and report a
+  per-trace phase intrinsic timescale from the initial decay of `R(k)`.
 - `ppc` returning `nan` below two phases replaces the old
   RuntimeWarning-plus-nan of the empty-triu mean in `ppc_dot_product`.

@@ -22,3 +22,16 @@ Task format and conventions: `roadmap/_template.md`.
 - Public docs/tutorial notebooks beyond `README.md` and the root example scripts.
 - `ndx-invivosuite-settings` extension if analysis settings must travel inside
   *published* NWB files (see `roadmap/nwb-support.md`).
+- Period-comb exclusion for the PPC circular-shift null: exclude the
+  neighborhoods of *all* dominant-period multiples from the admissible shift
+  set (today only the lower bound is quarantined); touches the generic
+  support/draw logic, so the STTC seeded streams must stay untouched (see
+  `roadmap/surrogate-module.md`).
+- Manager wiring for the PPC surrogate null: `spike_phase()` /
+  `get_cluster_spike_phase()` / `csd_spike_phase()` gain an opt-in reps
+  argument that appends the circular-shift null p-value (`ppc_p`, null mean /
+  std) to the per-cluster stats dicts.
+- Phase intrinsic timescale: fit `SExpDecay` to the initial decay of the
+  shifted-self phase coherence `R(k)` to report a per-trace phase-memory
+  timescale, comparable with the spike-train timescales from
+  `intrinsic_timescale.py`.
