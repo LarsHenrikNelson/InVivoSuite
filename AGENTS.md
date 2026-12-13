@@ -174,13 +174,15 @@ It intentionally avoids `neo`/`quantities` unit arrays — everything is plain N
   `spike_lfp_functions/spike_phase.py`) shifts spike bins on the phase-trace
   grid: shifting spikes by `k * nperseg` samples equals rolling the trace by
   `k` bins. Support is always finite (`n_bins - 2 * min_shift + 1`);
-  `min_shift=None` auto-fits one dominant cycle (median unwrapped slope). A
-  pure stationary tone makes every shift an exact re-alignment (pairwise
-  phase differences are shift-invariant) and degenerates the null — test
-  traces need frequency drift/amplitude modulation, as real phase traces
-  have. Only the circular shift is accepted for PPC; the renewal/isi/jitter
-  nulls regenerate or dither the train and confound coupling with firing
-  pattern.
+  `min_shift=None` auto-fits the distance at which the trace stops
+  predicting its own phase — the first lag where the shifted-self coherence
+  `|ifft(|fft(exp(i*phase))**2)|/n` drops below 0.5. Because real traces are
+  mixed-frequency, a near-periodic trace needs several cycles of minimum
+  shift while a richly modulated one needs less; a pure stationary tone (or
+  a constant trace) never decorrelates, so the degenerate null is refused
+  and an explicit `min_shift` is required. Only the circular shift is
+  accepted for PPC; the renewal/isi/jitter nulls regenerate or dither the
+  train and confound coupling with firing pattern.
 
 ## Roadmap
 

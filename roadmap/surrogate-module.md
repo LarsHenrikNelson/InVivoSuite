@@ -63,6 +63,25 @@ makes the PPC null a thin consumer instead of a second copy.
       rejects at alpha = 0.05), and the flagship burst case: within-burst
       phase similarity that inflates PPC ~8 sigma above iid-phase
       thresholds is reproduced by the rigid-shift null and not flagged.
+- [x] **Phase 4 — oscillation-aware auto minimum shift (follow-up request).**
+      The Phase 3 auto rule (one dominant cycle from the median unwrapped
+      slope) is wrong for mixed-frequency traces: a near-periodic trace
+      stays coherent with its own shifts for several cycles, so shifts of
+      one cycle fill the null with near-identical surrogates. The auto
+      `min_shift` is now the first lag at which the shifted-self coherence
+      `R[k] = |mean(exp(i*(phase[(t+k) % n] - phase[t])))|` (one FFT,
+      `_shifted_self_coherence`) drops below 0.5 — the distance at which
+      the oscillation stops predicting its own phase. Measured on a 50-cycle
+      trace (mean cycle 40 bins): modulation 0.4 → 24 bins, modulation 0.1
+      → 99 bins; a pure stationary tone (or constant trace) never
+      decorrelates, so the degenerate null is refused with an error asking
+      for an explicit `min_shift`. Public signatures unchanged; the STTC
+      machinery untouched (bit-identity fixture unaffected).
+      *Acceptance:* `tests/test_ppc_surrogates.py` — the auto bound is the
+      exact first coherence crossing, near-periodic traces demand a larger
+      minimum shift than richly modulated ones, pure-tone/constant traces
+      are refused (explicit `min_shift` still allowed as an informed
+      choice), and the full suite stays green.
 
 ## Notes
 
@@ -76,8 +95,12 @@ makes the PPC null a thin consumer instead of a second copy.
   observation. Real LFP phase traces get their null spread from frequency
   drift and amplitude modulation.
 - Shifts at integer multiples of the dominant period are weakly
-  randomizing for quasi-periodic traces; the auto `min_shift` of one cycle
-  removes the worst cases at zero/one cycle, and real traces break the
-  exact degeneracy through amplitude and frequency drift.
+  randomizing for quasi-periodic traces; the Phase 4 coherence rule scales
+  the auto minimum shift with exactly that near-periodicity (weakly
+  modulated traces demand several cycles), and a pure stationary tone is
+  refused outright instead of silently building a degenerate null. A
+  possible future refinement (unscheduled): exclude the neighborhoods of
+  all period multiples from the admissible shift set, not just the lower
+  bound.
 - `ppc` returning `nan` below two phases replaces the old
   RuntimeWarning-plus-nan of the empty-triu mean in `ppc_dot_product`.

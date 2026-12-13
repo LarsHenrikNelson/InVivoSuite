@@ -21,14 +21,18 @@ import pytest
 from invivosuite.functions.circular_stats import ppc
 from invivosuite.functions.surrogates import CircularShiftNull, surrogate_p_value
 from invivosuite.functions.spike_lfp_functions.spike_phase import (
-    _estimate_cycle_bins,
     ppc_significance,
     ppc_support,
     ppc_surrogate_dist,
 )
 
 
-def _modulated_trace(n_bins: int, cycles: float, mod_period: float = 600.0):
+def _modulated_trace(
+    n_bins: int,
+    cycles: float,
+    mod_period: float = 600.0,
+    mod_strength: float = 0.4,
+):
     """Phase trace of a sinusoid with slowly drifting instantaneous frequency.
 
     Returns:
@@ -38,7 +42,7 @@ def _modulated_trace(n_bins: int, cycles: float, mod_period: float = 600.0):
     """
     t = np.arange(n_bins, dtype=np.float64)
     inst = 2.0 * np.pi * cycles / n_bins * (
-        1.0 + 0.4 * np.sin(2.0 * np.pi * t / mod_period)
+        1.0 + mod_strength * np.sin(2.0 * np.pi * t / mod_period)
     )
     unwrapped = np.cumsum(inst)
     return np.angle(np.exp(1j * unwrapped)), unwrapped
@@ -73,15 +77,52 @@ def test_bin_shift_equals_trace_roll():
     assert shifted == rolled  # identical sampled phases, bit-identical result
 
 
-def test_auto_min_shift_is_one_dominant_cycle():
+def test_auto_min_shift_tracks_phase_decorrelation():
+    # the auto rule is the first lag where the trace stops predicting its own
+    # phase (shifted-self coherence below 0.5). Because real traces are
+    # mixed-frequency signals, a nearly periodic trace stays coherent with
+    # its own shifts for several cycles and needs a LARGER minimum shift
+    # than a richly modulated one
+    from invivosuite.functions.spike_lfp_functions.spike_phase import (
+        _auto_min_shift,
+        _shifted_self_coherence,
+    )
+
     n_bins, cycles = 2000, 50.0
-    trace, _ = _modulated_trace(n_bins, cycles)
+    strongly, _ = _modulated_trace(n_bins, cycles, mod_strength=0.4)
+    weakly, _ = _modulated_trace(n_bins, cycles, mod_strength=0.1)
     bins = np.array([10, 500, 900], dtype=np.int64)
-    cycle = _estimate_cycle_bins(trace)
-    assert 2.0 <= cycle <= 2.0 * n_bins / cycles + 1.0  # ~ one period (40 bins)
-    # support = floor(span - min_shift) - ceil(min_shift) + 1 on the bin grid
-    expected = n_bins - 2 * int(np.ceil(cycle)) + 1
-    assert ppc_support(trace, bins) == expected
+    ms_strong = _auto_min_shift(strongly)
+    ms_weak = _auto_min_shift(weakly)
+    # one mean cycle is 40 bins: the strongly modulated trace decorrelates
+    # within about a cycle, the near-periodic one needs several
+    assert 15 <= ms_strong <= 40
+    assert 60 <= ms_weak <= 150
+    assert ms_weak > ms_strong
+    # the returned bound is exactly the first coherence crossing ...
+    coherence = _shifted_self_coherence(strongly)
+    assert coherence[ms_strong] < 0.5
+    assert coherence[ms_strong - 1] >= 0.5
+    # ... and the support follows from it on the integer bin grid
+    assert ppc_support(strongly, bins) == n_bins - 2 * ms_strong + 1
+    assert ppc_support(weakly, bins) == n_bins - 2 * ms_weak + 1
+
+
+def test_pure_tone_and_constant_traces_need_explicit_min_shift():
+    # a pure stationary tone re-aligns with itself under every shift (the
+    # shifted-self coherence never drops), so no data-driven minimum shift
+    # exists and the degenerate null is refused loudly
+    n_bins = 1000
+    t = np.arange(n_bins, dtype=np.float64)
+    pure = np.angle(np.exp(1j * 2.0 * np.pi * 25.0 * t / n_bins))
+    bins = np.array([10, 100, 400], dtype=np.int64)
+    with pytest.raises(ValueError, match="explicit min_shift"):
+        ppc_support(pure, bins)
+    with pytest.raises(ValueError, match="explicit min_shift"):
+        ppc_support(np.zeros(n_bins), bins)
+    # an explicit min_shift bypasses the data-driven rule; the degeneracy is
+    # then the caller's informed choice (support = n - 2 * min_shift + 1)
+    assert ppc_support(pure, bins, CircularShiftNull(min_shift=25)) == n_bins - 50 + 1
 
 
 def test_support_and_limited_warning():
@@ -190,7 +231,7 @@ def test_ppc_invalid_inputs():
         ppc_surrogate_dist(trace, bins[:1], rng=1)
     with pytest.raises(ValueError, match="CircularShiftNull"):
         ppc_surrogate_dist(trace, bins, null="poisson", rng=1)
-    with pytest.raises(ValueError, match="rotation"):
+    with pytest.raises(ValueError, match="explicit min_shift"):
         ppc_surrogate_dist(np.zeros(n_bins), bins, rng=1)
     with pytest.raises(ValueError, match="too short"):
         ppc_surrogate_dist(

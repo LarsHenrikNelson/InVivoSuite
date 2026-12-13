@@ -102,38 +102,63 @@ def extract_spike_phase_data(
 # ---------------------------------------------------------------------
 
 
-def _estimate_cycle_bins(phase_trace: np.ndarray) -> float:
-    """Dominant cycle length of a phase trace, in bins.
+#: A circular shift only decorrelates the surrogate from the observation once
+#: the trace stops predicting its own phase; this is the coherence threshold
+#: of that criterion (see ``_auto_min_shift``).
+_COHERENCE_THRESHOLD = 0.5
 
-    The median slope of the unwrapped phase robustly estimates the dominant
-    angular rotation; one full cycle of it is the auto default for the
-    circular-shift ``min_shift`` (shifts below ~a cycle leave each spike's
-    phase nearly unchanged, wasting reps on near-identical surrogates).
 
-    Args:
-        phase_trace (np.ndarray): Phase trace in radians.
+def _shifted_self_coherence(phase_trace: np.ndarray) -> np.ndarray:
+    """Circular coherence of a phase trace with its own shifted self.
+
+    ``R[k] = |mean(exp(1j * (phase[(t + k) % n] - phase[t])))|`` for every
+    lag ``k``, from one FFT: ``R = |ifft(|fft(exp(1j * phase))**2)| / n``.
+    It is the fraction of the trace's spectral power that survives a rigid
+    shift by ``k`` bins: 1.0 for a perfectly periodic (pure-tone) trace at
+    every multiple of its period, decaying towards 0 as the shift
+    randomizes the sampled phases. Because the curve sees the whole
+    spectrum, it summarizes the mixed-frequency structure of a real phase
+    trace rather than a single dominant cycle.
+    """
+    z = np.exp(1j * np.asarray(phase_trace, dtype=np.float64).ravel())
+    spectrum = np.fft.fft(z)
+    return np.abs(np.fft.ifft(spectrum * np.conj(spectrum))) / z.size
+
+
+def _auto_min_shift(phase_trace: np.ndarray) -> int:
+    """Minimum circular shift at which the trace stops predicting its own phase.
+
+    Real LFP/CSD phase traces are mixed-frequency signals: their
+    instantaneous rotation drifts and they carry secondary components, so
+    the minimum shift distance that protects the null from near-identical
+    surrogates is set by the whole spectrum, not by one dominant cycle. The
+    auto rule takes the first lag at which the shifted-self coherence (see
+    ``_shifted_self_coherence``) drops below ``_COHERENCE_THRESHOLD``: a
+    strongly modulated trace decorrelates within about a cycle, while a
+    nearly periodic trace needs several cycles - precisely the regimes
+    where a too-small minimum shift would fill the null with surrogates
+    that still look like the observation.
 
     Returns:
-        float: Cycle length in bins (>= 2 for a rotating trace).
+        int: Smallest admissible shift in bins (>= 1).
 
     Raises:
-        ValueError: If the trace is too short or does not rotate (a constant
-            trace makes phase coupling undefined anyway); pass an explicit
-            ``min_shift`` to override.
+        ValueError: If the coherence never drops below the threshold within
+            half the trace (a pure stationary tone or a constant trace).
+            The circular-shift null would be degenerate for such a trace;
+            pass an explicit ``min_shift`` in bins.
     """
-    phase = np.unwrap(np.asarray(phase_trace, dtype=np.float64).ravel())
-    if phase.size < 8:
+    coherence = _shifted_self_coherence(phase_trace)
+    n = coherence.size
+    crosses = np.nonzero(coherence[1 : n // 2 + 1] < _COHERENCE_THRESHOLD)[0]
+    if crosses.size == 0:
         raise ValueError(
-            "phase_trace is too short to estimate the dominant cycle; "
-            "pass an explicit min_shift (in bins)."
+            "The phase trace stays coherent with its own shifts (a pure "
+            "stationary tone or a constant trace), so no data-driven "
+            "minimum shift exists and the circular-shift null would be "
+            "degenerate; pass an explicit min_shift in bins."
         )
-    slope = float(np.median(np.diff(phase)))
-    if abs(slope) < 1e-9:
-        raise ValueError(
-            "phase_trace has no dominant rotation; pass an explicit "
-            "min_shift (in bins)."
-        )
-    return 2.0 * np.pi / abs(slope)
+    return int(crosses[0]) + 1
 
 
 def _prepare_ppc(
@@ -170,7 +195,7 @@ def _prepare_ppc(
             "coupling with the cell's firing pattern."
         )
     if null_model.min_shift is None:
-        null_model = CircularShiftNull(min_shift=_estimate_cycle_bins(trace))
+        null_model = CircularShiftNull(min_shift=_auto_min_shift(trace))
     prep = prepare_null(bins, bins, 0, n_bins, null_model)
     return prep, trace, bins
 
@@ -250,12 +275,15 @@ def ppc_surrogate_dist(
     Two equivalences worth knowing: shifting the spikes by ``k * nperseg``
     wideband samples is exactly this null with shift ``k`` bins (the
     statistic only ever reads the trace at bin resolution), and shifting the
-    spikes by ``k`` bins equals rolling the trace by ``-k`` bins. For a
-    quasi-periodic trace, shifts at integer multiples of the dominant period
-    are weakly randomizing (they realign a perfectly periodic trace with
-    itself); the auto ``min_shift`` of one cycle excludes the worst cases at
-    zero and one cycle, and real traces break the exact degeneracy through
-    amplitude and frequency drift.
+    spikes by ``k`` bins equals rolling the trace by ``-k`` bins. Because
+    real traces are mixed-frequency signals, the auto ``min_shift`` is the
+    first lag at which the shifted-self coherence drops below 0.5 - the
+    distance at which the oscillation stops predicting its own phase. A
+    nearly periodic trace stays coherent with its own shifts for several
+    cycles and therefore needs a larger minimum shift, while for a pure
+    stationary tone no admissible data-driven minimum exists at all (every
+    shift re-aligns the trace with itself) and an error asks for an
+    explicit ``min_shift``.
 
     Args:
         phase_trace (np.ndarray): Phase trace (radians) over the analysis
@@ -265,8 +293,9 @@ def ppc_surrogate_dist(
             trace (``spike_times // nperseg``).
         null (NullModel, optional): Only ``CircularShiftNull`` /
             ``"circular_shift"`` is supported; a ``None`` ``min_shift``
-            auto-fits one dominant cycle of the trace. Defaults to
-            "circular_shift".
+            auto-fits the distance at which the trace stops predicting its
+            own phase (first lag with shifted-self coherence below 0.5).
+            Defaults to "circular_shift".
         reps (int, optional): Number of surrogate PPC values. Defaults to
             1000.
         rng (int | np.random.Generator | None, optional): Seed or generator
@@ -319,8 +348,10 @@ def ppc_significance(
         spike_bins (np.ndarray): Integer bin indices of the spikes into the
             trace (``spike_times // nperseg``).
         null (NullModel, optional): Only the circular-shift null is
-            supported; a ``None`` ``min_shift`` auto-fits one dominant cycle
-            of the trace. Defaults to "circular_shift".
+            supported; a ``None`` ``min_shift`` auto-fits the distance at
+            which the trace stops predicting its own phase (first lag with
+            shifted-self coherence below 0.5). Defaults to
+            "circular_shift".
         alpha (float, optional): Significance threshold of the two-sided
             test. Pre-registered: changing it requires re-running.
             Defaults to 0.05.
