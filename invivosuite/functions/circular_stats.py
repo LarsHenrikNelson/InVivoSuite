@@ -13,6 +13,7 @@ __all__ = [
     "h_test",
     "mean_vector_length",
     "periodic_mean_std",
+    "ppc",
     "ppc_numba",
     "ppc_sampled",
     "rayleightest",
@@ -29,8 +30,52 @@ def mean_vector_length(spike_phases):
     return uv_radius, p_value
 
 
+def ppc(spike_phases: np.ndarray) -> float:
+    """Pairwise phase consistency of spike phases (exact closed form).
+
+    The PPC (Vinck et al. 2010/2012) is the mean pairwise dot product of the
+    unit vectors ``(cos(phase), sin(phase))`` over all spike pairs,
+
+    ``PPC = mean_{i<j} [cos(phase_i) cos(phase_j) + sin(phase_i) sin(phase_j)]``,
+
+    which collapses to the O(n) identity
+    ``(C**2 + S**2 - n) / (n * (n - 1))`` with ``C = sum(cos(phase))`` and
+    ``S = sum(sin(phase))``, because
+    ``|sum(exp(1j * phase))**2 = n + 2 * sum_{i<j} cos(phase_i - phase_j)``.
+    The closed form is exact, not an approximation; the only numerical
+    caveat is the mild cancellation in the numerator (both terms are ~n
+    under the null), which stays orders of magnitude below any
+    decision-relevant difference for realistic spike counts. Unlike the
+    squared mean resultant length, the expectation under uniform phases is
+    exactly 0 for ``n >= 2`` (``E[C**2 + S**2] = n``), which is what makes
+    the PPC usable where the population distribution of phase statistics is
+    heavy-tailed.
+
+    Args:
+        spike_phases (np.ndarray): Spike phases in radians.
+
+    Returns:
+        float: PPC within ``[-1, 1]``; ``nan`` when fewer than two phases
+        are given (no pairs exist).
+    """
+    phases = np.asarray(spike_phases, dtype=np.float64).ravel()
+    n = phases.size
+    if n < 2:
+        return np.nan
+    c = float(np.cos(phases).sum())
+    s = float(np.sin(phases).sum())
+    return (c * c + s * s - n) / (n * (n - 1.0))
+
+
 @njit(cache=True)
 def ppc_numba(spike_phases: np.ndarray):
+    """Pairwise-definition PPC; the slow, transparent oracle for ``ppc``.
+
+    Enumerates every pair explicitly, so it encodes the published definition
+    directly and pins the closed form in ``ppc`` in the tests (the same
+    pattern as the STTC kernel and its oracle). It is O(n**2) in time and
+    memory (the ``dp_sum`` array), so use ``ppc`` in production code.
+    """
     cos_sin = np.zeros((spike_phases.size, 2))
     cos_sin[:,0] = np.cos(spike_phases)
     cos_sin[:, 1] = np.sin(spike_phases)
@@ -44,13 +89,15 @@ def ppc_numba(spike_phases: np.ndarray):
     ppc_output = dp_sum.mean()
     return ppc_output
 
-def ppc_dot_product(spike_phases: np.ndarray):
-    cos_sin = np.zeros((spike_phases.size, 2))
-    cos_sin[:,0] = np.cos(spike_phases)
-    cos_sin[:, 1] = np.sin(spike_phases)
-    temp = cos_sin @ cos_sin.T
-    ppc_output = np.mean(temp[np.triu_indices(temp.shape[0], k=1)])
-    return ppc_output
+def ppc_dot_product(spike_phases: np.ndarray) -> float:
+    """Pairwise phase consistency; kept as an alias of ``ppc``.
+
+    Historically this materialized the full ``(n, n)`` dot-product matrix and
+    gathered its upper triangle (O(n**2) time and memory); it now delegates
+    to the exact O(n) closed form in ``ppc``. Values agree with the old
+    implementation up to floating-point summation order (~1e-16 relative).
+    """
+    return ppc(spike_phases)
 
 
 def ppc_sampled(spike_phases, size, iterations, seed=42):
