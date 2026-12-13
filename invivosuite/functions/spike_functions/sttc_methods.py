@@ -1,12 +1,29 @@
-import math
-import warnings
-from typing import Literal, NamedTuple, Union
+from typing import Union
 
 import numpy as np
 from numba import njit, prange
-from scipy import stats
 
-from .synthetic_spike_train import _as_generator
+from ..surrogates import (
+    CSMTail as _CSMTail,
+    CircularShiftNull,
+    ISIShuffleNull,
+    JitterNull,
+    NullModel,
+    NullName,
+    NullPrep,
+    PoissonNull,
+    SignificanceResult,
+    SurrogateStream,
+    TARGET_BYTES,
+    as_generator as _as_generator,
+    csm_interval as _csm_interval,
+    null_prep,
+    prepare_trains,
+    sequential_mc_test,
+    support_from_prep as _support_from_prep,
+    surrogate_p_value,
+    warn_limited_support as _warn_limited_support,
+)
 
 __all__ = [
     "CircularShiftNull",
@@ -181,11 +198,6 @@ def sttc(
     return index, pA_a, kA, pB_b, kB
 
 
-# Maximum working-set size (bytes) of the temporary matrices built per chunk of
-# surrogate STTC evaluations.
-_TARGET_BYTES = 2**26
-
-
 @njit(cache=True, parallel=True)
 def _sttc_rows_kernel(mat1, mat2, dt, start, stop, out):
     """STTC for every row pair of two equally shaped (reps, n) matrices."""
@@ -212,196 +224,6 @@ def _sttc_ragged_kernel(mat1, counts1, mat2, counts2, dt, start, stop, out):
         out[r] = index
 
 
-def _renewal_chunk(rows, n_est, params, start, stop, rng):
-    """Draw one chunk of renewal-process trains cumulatively summed from start.
-
-    Args:
-        rows (int): Number of surrogate trains to draw.
-        n_est (int): Column budget of the draw matrix. Generously above the
-            expected spike count; rows that never reach ``stop`` are redrawn
-            with a larger budget.
-        params (tuple[float, float]): ``(loc, scale)`` IEI parameters from
-            ``_prepare_surrogates``: intervals are ``loc + Exp(scale)``.
-        start (float): Start of the analysis window.
-        stop (float): End of the analysis window.
-        rng (np.random.Generator): Generator for the draws.
-
-    Returns:
-        tuple[np.ndarray, np.ndarray]: The ``(rows, n_est)`` matrix of cumsum
-        spike times and the number of spikes inside ``[start, stop)`` per row.
-    """
-    loc, scale = params
-    for _ in range(60):
-        mat = np.cumsum(rng.exponential(scale, (rows, n_est)), axis=1)
-        if loc > 0.0:
-            mat += loc * np.arange(1, n_est + 1)
-        mat += start
-        counts = (mat < stop).sum(axis=1)
-        if counts.min() == 0:
-            raise ValueError(
-                "Some surrogate trains contain no spikes; the firing rate is "
-                "too low for the analysis window."
-            )
-        if counts.max() < n_est:
-            return mat, counts
-        n_est = 2 * n_est + 10
-    raise RuntimeError("Could not fit surrogate trains into the analysis window.")
-
-
-def _shuffle_chunk(rows, iei, t0, rng):
-    """Build one chunk of IEI-shuffled trains, anchored at the first spike.
-
-    Args:
-        rows (int): Number of surrogate trains to build.
-        iei (np.ndarray): Inter-event intervals to permute per row.
-        t0 (float): First spike time all trains are anchored at.
-        rng (np.random.Generator): Generator for the permutations.
-
-    Returns:
-        np.ndarray: ``(rows, iei.size + 1)`` matrix of sorted surrogate trains.
-    """
-    tile = np.tile(iei, (rows, 1))
-    rng.permuted(tile, axis=1, out=tile)
-    tile = np.cumsum(tile, axis=1)
-    tile += t0
-    return np.concatenate([np.full((rows, 1), t0, dtype=np.float64), tile], axis=1)
-
-
-def _jitter_chunk(rows, times, start, span, window, rng):
-    """Build one chunk of uniformly jittered trains with wrap-around.
-
-    Args:
-        rows (int): Number of surrogate trains to build.
-        times (np.ndarray): Sorted spike times of the observed train.
-        start (float): Start of the analysis window.
-        span (float): Width of the analysis window (``stop - start``).
-        window (float): Width of the jitter window.
-        rng (np.random.Generator): Generator for the displacements.
-
-    Returns:
-        np.ndarray: ``(rows, times.size)`` matrix of sorted surrogate trains.
-    """
-    offsets = rng.uniform(-window / 2, window / 2, (rows, times.size))
-    mat = start + np.mod(times - start + offsets, span)
-    mat.sort(axis=1)
-    return mat
-
-
-class PoissonNull(NamedTuple):
-    """Rate-matched renewal null with shifted-exponential inter-event intervals.
-
-    Both trains are regenerated as independent renewal processes with the
-    observed rates: inter-event intervals are ``refractory + Exp(scale)``
-    with ``scale = 1 / rate - refractory``, so the mean IEI is exactly
-    ``1 / rate``. A ``None`` refractory auto-fits the dead time as the
-    minimum observed IEI of that train (the exact location MLE of the
-    shifted exponential); an explicit value keeps the mean IEI at
-    ``1 / rate``.
-
-    Attributes:
-        refractory_1 (float | None): Dead time of train 1; ``None`` auto-fits
-            the minimum IEI. Must be smaller than ``1 / rate``.
-            Defaults to None.
-        refractory_2 (float | None): Dead time of train 2; ``None`` auto-fits
-            the minimum IEI. Defaults to None.
-    """
-
-    refractory_1: float | None = None
-    refractory_2: float | None = None
-
-
-class ISIShuffleNull(NamedTuple):
-    """IEI-permutation null.
-
-    Both trains keep their observed inter-event intervals, permuted
-    independently and anchored at the observed first spike. Destroys
-    synchrony but not the IEI distribution; does not preserve rate
-    co-modulation, which makes this null anti-conservative under slow rate
-    drift.
-    """
-
-
-class CircularShiftNull(NamedTuple):
-    """Circular time-shift null, the most conservative option.
-
-    Train 1 is kept fixed and train 2 is rotated by a random shift in
-    ``[min_shift, (stop - start) - min_shift]``, which preserves spike counts
-    and inter-event intervals exactly, including rate co-modulation. Integer
-    spike times receive integer shifts, so about
-    ``span - 2 * min_shift + 1`` distinct surrogates exist on the sample
-    grid (see ``surrogate_support``); float spike times admit a continuum.
-
-    Attributes:
-        min_shift (float | None): Smallest circular shift; ``None`` defaults
-            to ``dt``. Defaults to None.
-    """
-
-    min_shift: float | None = None
-
-
-class JitterNull(NamedTuple):
-    """Uniform-jitter null.
-
-    Both trains are displaced independently by uniform draws within
-    ``window`` with wrap-around on the analysis window. Use a window of at
-    least a few times ``dt``.
-
-    Attributes:
-        window (float | None): Width of the jitter window; ``None`` defaults
-            to ``4 * dt``. Defaults to None.
-    """
-
-    window: float | None = None
-
-
-#: Accepted name strings for a ``null`` argument.
-NullName = Literal["poisson", "isi_shuffle", "circular_shift", "jitter"]
-#: A null model: one of the config classes above or its name string.
-NullModel = NullName | PoissonNull | ISIShuffleNull | CircularShiftNull | JitterNull
-
-# Name -> config type. The names double as the internal ``_Prep.method``
-# tags and as the accepted ``null=`` shorthand.
-_NULL_MODELS: dict[str, type] = {
-    "poisson": PoissonNull,
-    "isi_shuffle": ISIShuffleNull,
-    "circular_shift": CircularShiftNull,
-    "jitter": JitterNull,
-}
-
-
-def _as_null_model(
-    null: NullModel,
-) -> PoissonNull | ISIShuffleNull | CircularShiftNull | JitterNull:
-    """Normalize a ``null`` argument to a null-model config instance."""
-    if isinstance(null, str):
-        if null not in _NULL_MODELS:
-            raise ValueError(
-                f"Unknown null model '{null}'. Use one of {sorted(_NULL_MODELS)}."
-            )
-        return _NULL_MODELS[null]()
-    if not isinstance(null, tuple(_NULL_MODELS.values())):
-        raise TypeError(
-            "null must be a null-model config (PoissonNull, ISIShuffleNull, "
-            "CircularShiftNull or JitterNull) or one of its names: "
-            f"{sorted(_NULL_MODELS)}."
-        )
-    return null
-
-
-class _Prep(NamedTuple):
-    """Validated inputs and per-null constants for surrogate generation."""
-
-    method: str
-    t1: np.ndarray
-    t2: np.ndarray
-    dt: float
-    start: float
-    stop: float
-    span: float
-    was_int_2: bool
-    params: tuple
-
-
 def _prepare_surrogates(
     spk_times_1: np.ndarray,
     spk_times_2: np.ndarray,
@@ -409,134 +231,39 @@ def _prepare_surrogates(
     start: float | int,
     stop: float | int,
     null: NullModel,
-) -> _Prep:
+) -> NullPrep:
     """Validate surrogate arguments and precompute the per-null constants.
 
     Shared by ``sttc_surrogate_dist`` and ``sttc_significance`` so both entry
-    points raise identical errors for invalid input.
+    points raise identical errors for invalid input. The generic validation
+    and null resolution live in ``surrogates``; the STTC-specific pieces are
+    the positive-``dt`` check and the tile-saturation guard, which must run
+    before the null-model dispatch (a saturated pair has no meaningful null
+    under any model).
     """
     if dt <= 0:
         raise ValueError("dt must be positive.")
-    if stop <= start:
-        raise ValueError("stop must be larger than start.")
-    was_int_2 = np.asarray(spk_times_2).dtype.kind in "iu"
-    t1 = np.sort(np.asarray(spk_times_1, dtype=np.float64).ravel())
-    t2 = np.sort(np.asarray(spk_times_2, dtype=np.float64).ravel())
-    if t1.size == 0 or t2.size == 0:
-        raise ValueError("Both spike trains must contain at least one spike.")
-    if t1[0] < start or t1[-1] > stop or t2[0] < start or t2[-1] > stop:
-        raise ValueError("Spike times must lie within [start, stop].")
-    dt = float(dt)
-    start = float(start)
-    stop = float(stop)
-    span = stop - start
-
+    trains = prepare_trains(spk_times_1, spk_times_2, start, stop)
     # A train whose tiles cover the whole window forces the partner train's
     # P to 1, which makes the STTC itself 0/0; surrogate nulls built on such
     # a pair are meaningless. Fail fast instead of returning degenerate
     # values (run_T computes the coverage).
-    if run_T(t1, dt, start, stop) >= span or run_T(t2, dt, start, stop) >= span:
+    if (
+        run_T(trains.t1, dt, trains.start, trains.stop) >= trains.span
+        or run_T(trains.t2, dt, trains.start, trains.stop) >= trains.span
+    ):
         raise ValueError(
             "Tile coverage saturates the analysis window (T = 1) for at "
             "least one train: the STTC is unmeasurable at this dt. Use a "
             "smaller dt or a shorter analysis window."
         )
-
-    null = _as_null_model(null)
-
-    if isinstance(null, PoissonNull):
-        params = []
-        for times, refractory in (
-            (t1, null.refractory_1), (t2, null.refractory_2)
-        ):
-            rate = times.size / span
-            if refractory is None:
-                if times.size < 2:
-                    raise ValueError(
-                        "Auto-fitting the refractory period needs at least "
-                        "two spikes per train; pass it explicitly via "
-                        "PoissonNull(refractory_1=..., refractory_2=...)."
-                    )
-                loc = float(np.min(np.diff(times)))
-            else:
-                loc = float(refractory)
-            if loc < 0:
-                raise ValueError("The refractory period cannot be negative.")
-            if loc >= 1.0 / rate:
-                raise ValueError(
-                    f"The refractory period ({loc}) must be smaller than "
-                    f"1 / rate ({1.0 / rate}) to keep a positive scale."
-                )
-            params.append((loc, 1.0 / rate - loc))
-        n_est_1 = int(np.ceil(t1.size + 4 * np.sqrt(max(t1.size, 1.0))) + 10)
-        n_est_2 = int(np.ceil(t2.size + 4 * np.sqrt(max(t2.size, 1.0))) + 10)
-        return _Prep(
-            "poisson", t1, t2, dt, start, stop, span, was_int_2,
-            (params[0], params[1], n_est_1, n_est_2),
-        )
-
-    if isinstance(null, ISIShuffleNull):
-        if t1.size < 2 or t2.size < 2:
-            raise ValueError("ISI shuffling needs at least two spikes per train.")
-        return _Prep(
-            "isi_shuffle", t1, t2, dt, start, stop, span, was_int_2,
-            (np.diff(t1), np.diff(t2)),
-        )
-
-    if isinstance(null, CircularShiftNull):
-        min_shift = null.min_shift
-        if min_shift is None:
-            min_shift = dt
-        if min_shift < 0:
-            raise ValueError("min_shift cannot be negative.")
-        if span < 2 * min_shift:
-            raise ValueError(
-                "The analysis window is too short: circular shifts need "
-                "stop - start >= 2 * min_shift."
-            )
-        lo = float(min_shift)
-        hi = span - lo
-        lo_i = int(np.ceil(lo))
-        hi_i = int(np.floor(hi))
-        if was_int_2 and lo_i > hi_i:
-            raise ValueError(
-                "The min_shift range contains no integer shift for "
-                "integer spike times."
-            )
-        return _Prep(
-            "circular_shift", t1, t2, dt, start, stop, span, was_int_2,
-            (lo, hi, lo_i, hi_i),
-        )
-
-    # JitterNull is the only remaining null model.
-    window = 4.0 * dt if null.window is None else float(null.window)
-    if window < 0:
-        raise ValueError("The jitter window cannot be negative.")
-    return _Prep("jitter", t1, t2, dt, start, stop, span, was_int_2, (window,))
-
-
-def _multiset_permutations(values: np.ndarray) -> int:
-    """Number of distinct permutations of a sequence (multinomial count)."""
-    _, counts = np.unique(values, return_counts=True)
-    total = math.factorial(int(values.size))
-    for count in counts:
-        total //= math.factorial(int(count))
-    return total
-
-
-def _support_from_prep(prep: _Prep) -> int | float:
-    """Distinct surrogate realizations available under the prepared null."""
-    if prep.method == "circular_shift":
-        if not prep.was_int_2:
-            return np.inf
-        _, _, lo_i, hi_i = prep.params
-        return max(hi_i - lo_i + 1, 0)
-    if prep.method == "isi_shuffle":
-        return _multiset_permutations(np.diff(prep.t1)) * _multiset_permutations(
-            np.diff(prep.t2)
-        )
-    # "poisson" and "jitter" have continuous degrees of freedom
-    return np.inf
+    return null_prep(
+        trains,
+        null,
+        scale=float(dt),
+        default_min_shift=float(dt),
+        default_jitter_window=4.0 * float(dt),
+    )
 
 
 def surrogate_support(
@@ -581,22 +308,7 @@ def surrogate_support(
     return _support_from_prep(prep)
 
 
-def _warn_limited_support(
-    support: int | float, method: str, label: str, value: int
-) -> None:
-    """Warn that the requested number of draws exceeds the null's support."""
-    warnings.warn(
-        f"The '{method}' null only supports {support} distinct surrogates for "
-        f"these spike trains; {label}={value} exceeds it, so surrogates will "
-        f"repeat realizations and exact p-values cannot go below "
-        f"2 / ({support} + 1). Consider fewer draws, a different null, or "
-        "exhaustive enumeration (see surrogate_support).",
-        UserWarning,
-        stacklevel=2,
-    )
-
-
-def _row_bytes(prep: _Prep) -> int:
+def _row_bytes(prep: NullPrep) -> int:
     """Approximate working-set bytes per surrogate row (for chunk sizing)."""
     if prep.method == "poisson":
         _, _, n_est_1, n_est_2 = prep.params
@@ -609,50 +321,39 @@ def _row_bytes(prep: _Prep) -> int:
 class _SurrogateStream:
     """Draw surrogate STTC values from a prepared null in adjustable chunks.
 
-    The chunk sizes are chosen by the caller, so ``sttc_surrogate_dist``
-    (fixed ``reps``) and ``sttc_significance`` (sequential, early-stopping)
-    share the exact same per-method generation code and random consumption
-    pattern.
+    Thin evaluator over the generic ``surrogates.SurrogateStream``: the
+    generation of the surrogate train matrices (and the random consumption
+    pattern) lives there; this class only runs the numba STTC kernels over
+    the drawn rows. The chunk sizes are chosen by the caller, so
+    ``sttc_surrogate_dist`` (fixed ``reps``) and ``sttc_significance``
+    (sequential, early-stopping) share the exact same per-method code path.
     """
 
-    def __init__(self, prep: _Prep, rng: np.random.Generator):
+    def __init__(self, prep: NullPrep, rng: np.random.Generator):
         self._prep = prep
-        self._rng = rng
+        self._gen = SurrogateStream(prep, rng)
 
     def draw(self, rows: int) -> np.ndarray:
         """Evaluate the STTC of exactly ``rows`` newly drawn surrogate pairs."""
         rows = int(rows)
         if rows < 1:
             raise ValueError("rows must be at least 1.")
+        drawn = self._gen.draw(rows)
         prep = self._prep
-        rng = self._rng
-        dt, start, stop, span = prep.dt, prep.start, prep.stop, prep.span
+        dt, start, stop = prep.scale, prep.start, prep.stop
         out = np.empty(rows, dtype=np.float64)
         if prep.method == "poisson":
-            params_1, params_2, n_est_1, n_est_2 = prep.params
-            mat1, counts1 = _renewal_chunk(rows, n_est_1, params_1, start, stop, rng)
-            mat2, counts2 = _renewal_chunk(rows, n_est_2, params_2, start, stop, rng)
-            _sttc_ragged_kernel(mat1, counts1, mat2, counts2, dt, start, stop, out)
+            _sttc_ragged_kernel(
+                drawn.mat1, drawn.counts1, drawn.mat2, drawn.counts2,
+                dt, start, stop, out,
+            )
         elif prep.method == "isi_shuffle":
-            iei1, iei2 = prep.params
-            mat1 = _shuffle_chunk(rows, iei1, prep.t1[0], rng)
-            mat2 = _shuffle_chunk(rows, iei2, prep.t2[0], rng)
-            _sttc_rows_kernel(mat1, mat2, dt, start, stop, out)
+            _sttc_rows_kernel(drawn.mat1, drawn.mat2, dt, start, stop, out)
         elif prep.method == "circular_shift":
-            lo, hi, lo_i, hi_i = prep.params
-            if prep.was_int_2:
-                shifts = rng.integers(lo_i, hi_i + 1, size=rows).astype(np.float64)
-            else:
-                shifts = rng.uniform(lo, hi, size=rows)
-            mat2 = start + np.mod(prep.t2 - start + shifts[:, None], span)
-            mat2.sort(axis=1)
-            _sttc_shift_kernel(prep.t1, mat2, dt, start, stop, out)
+            _sttc_shift_kernel(prep.t1, drawn.mat2, dt, start, stop, out)
         elif prep.method == "jitter":
-            (window,) = prep.params
-            mat1 = _jitter_chunk(rows, prep.t1, start, span, window, rng)
-            mat2 = _jitter_chunk(rows, prep.t2, start, span, window, rng)
-            _sttc_rows_kernel(mat1, mat2, dt, start, stop, out)
-        else:  # pragma: no cover - _prepare_surrogates already rejects these
+            _sttc_rows_kernel(drawn.mat1, drawn.mat2, dt, start, stop, out)
+        else:  # pragma: no cover - null_prep already rejects these
             raise ValueError(f"Unknown method '{prep.method}'.")
         return out
 
@@ -703,7 +404,7 @@ def sttc_surrogate_dist(
     support = _support_from_prep(prep)
     if reps > support:
         _warn_limited_support(support, prep.method, "reps", reps)
-    chunk = int(min(reps, max(1, _TARGET_BYTES // _row_bytes(prep))))
+    chunk = int(min(reps, max(1, TARGET_BYTES // _row_bytes(prep))))
     stream = _SurrogateStream(prep, rng)
     dist = np.empty(reps, dtype=np.float64)
     pos = 0
@@ -714,136 +415,9 @@ def sttc_surrogate_dist(
     return dist
 
 
-class SttcSignificanceResult(NamedTuple):
-    """Result of ``sttc_significance``.
-
-    Attributes:
-        p_value (float): Conventional two-sided add-one Monte-Carlo p-value
-            (Phipson & Smyth 2010) computed from the drawn surrogates.
-        ci_low (float): Lower end of the confidence interval for the
-            exceedance probability of the smaller tail (the quantity the
-            decision is based on).
-        ci_high (float): Upper end of that interval.
-        decision (Literal["reject", "fail_to_reject", "inconclusive"]):
-            "reject" = significant at ``alpha``; "fail_to_reject" = both tails
-            certified above ``alpha / 2``; "inconclusive" = truncated at
-            ``max_reps`` without a certified decision.
-        reps (int): Number of surrogate pairs that were drawn.
-        tail (Literal["right", "left", "none"]): Which tail drove a "reject"
-            decision ("right" = surrogates at least as large as the
-            observation, "left" = at most as large; "none" otherwise).
-        surrogates (np.ndarray): The drawn surrogate STTC values
-            (length ``reps``).
-    """
-
-    p_value: float
-    ci_low: float
-    ci_high: float
-    decision: Literal["reject", "fail_to_reject", "inconclusive"]
-    reps: int
-    tail: Literal["right", "left", "none"]
-    surrogates: np.ndarray
-
-
-class _CSMTail:
-    """One tail of a CSM sequential Monte-Carlo test.
-
-    Implements the confidence sequence method of Ding, Gandy & Hahn (2020)
-    for a stream of exceedance indicators ``X_i = 1{surrogate_i is at least
-    as extreme as the observation}``, which are iid Bernoulli(p) with ``p``
-    the true tail probability. The stream is consumed until
-    ``tau = inf{n : (n + 1) b(n, alpha, S_n) <= eps}`` with
-    ``b(n, alpha, k) = C(n, k) alpha**k (1 - alpha)**(n - k)`` (Robbins 1970),
-    after which the tail is decided: "reject" if ``S_tau / tau < alpha`` (the
-    confidence sequence lies below ``alpha``, so ``p <= alpha``) and
-    "not_reject" otherwise. By Theorem 1 of Ding, Gandy & Hahn (2020) the
-    probability that this decision differs from the decision based on the
-    true tail probability is uniformly below ``eps``.
-
-    Attributes:
-        state (str): "running", "reject" or "not_reject".
-        tau_n, tau_s (int): Sample count and exceedance count at stopping.
-    """
-
-    def __init__(self, alpha: float, eps: float, min_reps: int = 1):
-        self.alpha = float(alpha)
-        self.log_eps = math.log(eps)
-        self.min_reps = int(min_reps)
-        self.n = 0
-        self.s = 0
-        self.state = "running"
-        self.tau_n = 0
-        self.tau_s = 0
-
-    def update(self, indicators: np.ndarray) -> str | None:
-        """Feed exceedance indicators; return the tail decision or None.
-
-        The decision is taken at the first sample where the CSM stopping rule
-        fires; later samples of the same chunk do not change it.
-        """
-        if self.state != "running" or indicators.size == 0:
-            return None
-        s = self.s + np.cumsum(np.asarray(indicators, dtype=np.int64))
-        n = self.n + np.arange(1, indicators.size + 1, dtype=np.int64)
-        with np.errstate(invalid="ignore", divide="ignore"):
-            log_pmf = stats.binom.logpmf(s, n, self.alpha)
-            fires = (n >= self.min_reps) & (
-                np.log(n + 1.0) + log_pmf <= self.log_eps
-            )
-        if not fires.any():
-            self.n = int(n[-1])
-            self.s = int(s[-1])
-            return None
-        idx = int(np.argmax(fires))
-        self.tau_n = int(n[idx])
-        self.tau_s = int(s[idx])
-        if self.tau_s < self.alpha * self.tau_n:
-            self.state = "reject"
-        else:
-            self.state = "not_reject"
-        return self.state
-
-
-def _csm_interval(n: int, s: int, eps: float) -> tuple[float, float]:
-    """Endpoints of the CSM confidence interval ``{p : (n + 1) b(n, p, s) > eps}``.
-
-    Robbins' (1970) confidence sequence for the true exceedance probability
-    ``p`` given ``s`` exceedances in ``n`` draws; each member ``I_n`` of the
-    sequence covers ``p`` with probability at least ``1 - eps``.
-    """
-    n = int(n)
-    s = int(s)
-    log_target = math.log(eps) - math.log(n + 1.0)
-
-    if s == 0:
-        return 0.0, 1.0 - math.exp(log_target / n)
-    if s == n:
-        return math.exp(log_target / n), 1.0
-
-    def log_b(p: float) -> float:
-        with np.errstate(all="ignore"):
-            value = float(stats.binom.logpmf(s, n, p))
-        return value if np.isfinite(value) else -np.inf
-
-    p0 = s / n
-    if log_b(p0) <= log_target:  # defensive; unreachable for 0 < s < n < inf
-        return 0.0, 1.0
-    lower, upper = 0.0, p0
-    for _ in range(100):  # lower root: log_b increases on (0, p0)
-        mid = 0.5 * (lower + upper)
-        if log_b(mid) < log_target:
-            lower = mid
-        else:
-            upper = mid
-    low = upper
-    lower, upper = p0, 1.0
-    for _ in range(100):  # upper root: log_b decreases on (p0, 1)
-        mid = 0.5 * (lower + upper)
-        if log_b(mid) > log_target:
-            lower = mid
-        else:
-            upper = mid
-    return low, lower
+#: Result of ``sttc_significance``; the generic surrogate-test result type
+#: (field documentation in ``surrogates.SignificanceResult``).
+SttcSignificanceResult = SignificanceResult
 
 
 def sttc_significance(
@@ -923,91 +497,20 @@ def sttc_significance(
         surrogates the null can produce (see ``surrogate_support``); the
         exact two-sided p-value is then bounded below by ``2 / (support + 1)``.
     """
-    if not 0.0 < alpha < 1.0:
-        raise ValueError("alpha must lie in (0, 1).")
-    if not 0.0 < risk_eps < 1.0:
-        raise ValueError("risk_eps must lie in (0, 1).")
-    if max_reps < 1:
-        raise ValueError("max_reps must be at least 1.")
-    if not 1 <= min_reps <= max_reps:
-        raise ValueError("min_reps must satisfy 1 <= min_reps <= max_reps.")
-    if chunk_reps < 1:
-        raise ValueError("chunk_reps must be at least 1.")
     prep = _prepare_surrogates(spk_times_1, spk_times_2, dt, start, stop, null)
-    observed = float(sttc(prep.t1, prep.t2, prep.dt, prep.start, prep.stop)[0])
+    observed = float(sttc(prep.t1, prep.t2, prep.scale, prep.start, prep.stop)[0])
     support = _support_from_prep(prep)
     if max_reps > support:
         _warn_limited_support(support, prep.method, "max_reps", max_reps)
 
-    alpha_tail = alpha / 2.0
-    eps_tail = risk_eps / 2.0
     rng = _as_generator(rng)
     stream = _SurrogateStream(prep, rng)
-    tail_right = _CSMTail(alpha_tail, eps_tail, min_reps)
-    tail_left = _CSMTail(alpha_tail, eps_tail, min_reps)
-    chunks: list[np.ndarray] = []
-    n_drawn = 0
-    decision = "inconclusive"
-    tail = "none"
-    while n_drawn < max_reps:
-        chunk = stream.draw(min(chunk_reps, max_reps - n_drawn))
-        chunks.append(chunk)
-        n_drawn += chunk.size
-        d_right = tail_right.update(chunk >= observed)
-        d_left = tail_left.update(chunk <= observed)
-        if d_right == "reject" or d_left == "reject":
-            decision = "reject"
-            if d_right == "reject" and (
-                d_left != "reject"
-                or tail_right.tau_s / tail_right.tau_n
-                <= tail_left.tau_s / tail_left.tau_n
-            ):
-                tail = "right"
-            else:
-                tail = "left"
-            break
-        if d_right == "not_reject" and d_left == "not_reject":
-            decision = "fail_to_reject"
-            break
-
-    surrogates = (
-        np.concatenate(chunks) if chunks else np.empty(0, dtype=np.float64)
+    return sequential_mc_test(
+        observed,
+        stream.draw,
+        alpha=alpha,
+        risk_eps=risk_eps,
+        max_reps=max_reps,
+        min_reps=min_reps,
+        chunk_reps=chunk_reps,
     )
-    p_value = surrogate_p_value(observed, surrogates)
-    s_min = min(
-        int((surrogates >= observed).sum()), int((surrogates <= observed).sum())
-    )
-    ci_low, ci_high = _csm_interval(n_drawn, s_min, eps_tail)
-    return SttcSignificanceResult(
-        float(p_value),
-        float(ci_low),
-        float(ci_high),
-        decision,
-        int(n_drawn),
-        tail,
-        surrogates,
-    )
-
-
-def surrogate_p_value(observed: float, dist: np.ndarray) -> float:
-    """Two-sided Monte-Carlo p-value of ``observed`` against a null distribution.
-
-    Uses the add-one correction (Phipson & Smyth 2010): each tail is estimated
-    as ``(1 + count) / (reps + 1)``, so the p-value is never zero and the
-    smallest attainable value is ``2 / (reps + 1)``.
-
-    Args:
-        observed (float): Observed statistic value.
-        dist (np.ndarray): Null distribution of the statistic from surrogates.
-
-    Returns:
-        float: Two-sided p-value in ``(0, 1]``.
-    """
-    dist = np.asarray(dist, dtype=np.float64).ravel()
-    if not np.isfinite(observed):
-        raise ValueError("observed must be finite.")
-    if dist.size == 0:
-        raise ValueError("dist must contain at least one surrogate value.")
-    right = (np.count_nonzero(dist >= observed) + 1) / (dist.size + 1)
-    left = (np.count_nonzero(dist <= observed) + 1) / (dist.size + 1)
-    return float(min(1.0, 2.0 * min(left, right)))

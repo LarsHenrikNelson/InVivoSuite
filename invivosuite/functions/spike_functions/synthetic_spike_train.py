@@ -3,6 +3,8 @@ from typing import Literal
 import numpy as np
 from scipy import stats
 
+from ..surrogates import as_generator as _as_generator
+
 __all__ = [
     "_as_generator",
     "_fit_iei",
@@ -12,21 +14,6 @@ __all__ = [
     "shuffle_ieis",
 ]
 
-
-def _as_generator(rng: int | np.random.Generator | None) -> np.random.Generator:
-    """Normalize an ``rng`` argument to a ``numpy.random.Generator``.
-
-    Args:
-        rng (int | np.random.Generator | None): Seed for a fresh generator, an
-            existing generator (passed through unchanged) or None for an
-            unseeded generator.
-
-    Returns:
-        np.random.Generator: Generator to draw random values from.
-    """
-    if isinstance(rng, np.random.Generator):
-        return rng
-    return np.random.default_rng(rng)
 
 def _fit_iei(
     iei: np.ndarray,
