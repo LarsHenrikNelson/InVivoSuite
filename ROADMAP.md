@@ -7,6 +7,7 @@ Task format and conventions: `roadmap/_template.md`.
 |---|---|---|
 | [Spike-free CSD for spike–phase analysis](roadmap/spike-free-csd.md) | user-run (Phase 4) | — |
 | [Acq store decoupling (format-agnostic backend seam)](roadmap/acq-store-decoupling.md) | in flight | — |
+| [Public docs site (MyST book + API reference)](roadmap/docs-site.md) | in flight (scaffold + generator + 3 chapters done; example data pending) | — |
 | [NWB support (read path + state backends)](roadmap/nwb-support.md) | in flight (5a/5b export + Units append done; read path unscheduled) | acq-store-decoupling |
 | [STTC cleanup and correctness fixes](roadmap/sttc-cleanup.md) | done | — |
 | [Surrogate-null API (per-null config objects, lognormal removal)](roadmap/sttc-null-config.md) | done | — |

@@ -121,10 +121,9 @@ def test_yaml_manager_persists_across_instances(synthetic_path):
 def test_yaml_state_with_fresh_recording(tmp_path):
     """A recording created through a YAML-state manager gets its analysis
     window mirrored into the YAML and its settings persist."""
-    from .conftest import build_recording
+    from invivosuite.utils.testing import build_synthetic_dataset
 
-    rng = np.random.default_rng(0)
-    acqs, *_ = build_recording(rng)
+    acqs, *_ = build_synthetic_dataset()
     path = tmp_path / "fresh.hdf5"
     manager = AcqManager(path, state="yaml")
     manager.create_hdf5_file(

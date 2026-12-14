@@ -35,6 +35,9 @@ nwb = [
 plotting = [
     "matplotlib",
 ]
+examples = [
+    "pooch>=1.5",
+]
 
 [tool.setuptools.packages.find]
 # Explicit: flat-layout auto-discovery breaks as soon as a non-package
@@ -87,4 +90,18 @@ dev = [
     "ruff>=0.15.12",
     "ty>=1.2.0",
     "pynwb>=3.0",
+    # Needed by ty to resolve the lazy imports in invivosuite.examples and
+    # tools/gen_reference.py; kept small so the dev env stays lean.
+    "griffe>=1.0",
+    "pooch>=1.5",
+]
+# Documentation toolchain (MyST / Jupyter Book 2). Not installed by default:
+# `uv sync --group docs` opts in.
+docs = [
+    "jupyter-book>=2.0",
+    "mystmd",
+    "jupyter-server",
+    "ipykernel",
+    "griffe>=1.0",
+    "pooch>=1.5",
 ]

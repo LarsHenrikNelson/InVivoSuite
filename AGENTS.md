@@ -133,7 +133,9 @@ It intentionally avoids `neo`/`quantities` unit arrays — everything is plain N
   directory (fixtures `synthetic_manager` / `synthetic_path`), so the manager
   classes can be exercised without real data (`synthetic_manager` is a
   `SpkLFPManager` — the full stack; `synthetic_path` uses the base `AcqManager`
-  to build files). Reuse these fixtures rather than mocking HDF5.
+  to build files). The builders live in `invivosuite/utils/testing.py`
+  (shared with the docs quickstarts); conftest only wraps them as fixtures.
+  Reuse these fixtures rather than mocking HDF5.
 - `tests/test_store_contract.py` runs the same analysis battery on an
   `InMemoryStore` (via `AcqManager.from_store`) and the HDF5 fixture and
   requires identical results — the proof that the analysis layer is
@@ -194,6 +196,33 @@ It intentionally avoids `neo`/`quantities` unit arrays — everything is plain N
   and an explicit `min_shift` is required. Only the circular shift is
   accepted for PPC; the renewal/isi/jitter nulls regenerate or dither the
   train and confound coupling with firing pattern.
+
+## Documentation
+
+- MyST (Jupyter Book 2) site in `docs/`: `uv sync --group docs`, then from
+  `docs/` run `uv run myst start --execute` for the live preview loop
+  (executes chapters, http://localhost:3000). The deploy build
+  (`myst build --execute --html`, output `docs/_build/html`) runs in
+  `.github/workflows/docs.yml` on ubuntu (GitHub Pages, `BASE_URL=/InVivoSuite/`);
+  on this Windows machine the static-export prerender is currently blocked
+  by an upstream mystmd 1.15.0 bug (see `roadmap/docs-site.md` Notes) —
+  requires Node >= 22 (fnm: v22.24.0).
+- Chapters are executed MyST markdown (`.md` with `{code-cell}` blocks).
+  Outputs are baked at build time, never committed; keep cells seeded,
+  deterministic and fast (`plt.show()` at the end of figure cells — MyST
+  suppresses bare matplotlib reprs). MyST `{ref}` targets cannot span a
+  line break.
+- `tools/gen_reference.py` regenerates `docs/05-reference/api/` from
+  docstrings (griffe, static parse, `auto` docstring style — the repo mixes
+  Google `Args:` and NumPy sections). Output is committed; re-run after
+  API/docstring changes (`--check` guards drift in CI). It excludes the two
+  unparseable legacy modules and reports undocumented public objects
+  (`--strict` turns the report into a failure once the backlog is cleared).
+- Example data: `invivosuite/examples.py` fetches pinned GitHub release
+  assets via pooch (lazy import; sha256 registry). `tools/trim_recording.py`
+  produces the assets with full provenance. The two worked-example chapters
+  stay `execute: skip: true` until the first data release is published
+  (roadmap: `docs-site.md`, Phase 3).
 
 ## Roadmap
 
