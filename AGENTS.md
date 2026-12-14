@@ -127,8 +127,10 @@ It intentionally avoids `neo`/`quantities` unit arrays — everything is plain N
   verify the diff shrank rather than grew. After upgrading `ty`, re-run
   `--update-baseline` (the baseline format is preview and may change between
   releases) and review the diff. Inline suppression uses `ty: ignore`
-  comments. The two legacy modules with syntax errors are excluded from ty as
-  well as ruff.
+  comments. In CI the `ty check` step runs only on the Windows matrix leg:
+  the baseline was generated on Windows and platform-dependent code paths
+  (PL2/pypl2 loading, win32 branches) type differently on ubuntu. The two
+  legacy modules with syntax errors are excluded from ty as well as ruff.
 - `tests/conftest.py` builds a small synthetic HDF5 recording + fake Kilosort
   directory (fixtures `synthetic_manager` / `synthetic_path`), so the manager
   classes can be exercised without real data (`synthetic_manager` is a
@@ -201,12 +203,16 @@ It intentionally avoids `neo`/`quantities` unit arrays — everything is plain N
 
 - MyST (Jupyter Book 2) site in `docs/`: `uv sync --group docs`, then from
   `docs/` run `uv run myst start --execute` for the live preview loop
-  (executes chapters, http://localhost:3000). The deploy build
-  (`myst build --execute --html`, output `docs/_build/html`) runs in
-  `.github/workflows/docs.yml` on ubuntu (GitHub Pages, `BASE_URL=/InVivoSuite/`);
-  on this Windows machine the static-export prerender is currently blocked
-  by an upstream mystmd 1.15.0 bug (see `roadmap/docs-site.md` Notes) —
-  requires Node >= 22 (fnm: v22.24.0).
+  (executes chapters, http://localhost:3000 — the landing is the site root,
+  no project-slug subpath). The deploy build (`myst build --execute --html`)
+  runs in `.github/workflows/docs.yml` on ubuntu and publishes to GitHub
+  Pages at https://larshenriknelson.github.io/InVivoSuite/ (repo setting:
+  Pages source "GitHub Actions"; `BASE_URL=/InVivoSuite/`). On this Windows
+  machine the static-export prerender is still blocked by an upstream
+  mystmd 1.15.0 bug (see `roadmap/docs-site.md` Notes). MyST requires
+  Node >= 22: interactive shells get it from the fnm PowerShell-profile hook
+  (`fnm env --use-on-cd ...`, default v22.24.0); headless shells need the
+  manual `$env:Path` prepend (see `roadmap/docs-site.md`).
 - Chapters are executed MyST markdown (`.md` with `{code-cell}` blocks).
   Outputs are baked at build time, never committed; keep cells seeded,
   deterministic and fast (`plt.show()` at the end of figure cells — MyST

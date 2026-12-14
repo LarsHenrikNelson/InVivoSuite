@@ -72,3 +72,24 @@ maintainer already used).
   - Site TOC is explicit in `myst.yml` (the implicit toc drops the index
     page); the 84 generated reference pages are pulled in with a
     `pattern:` glob.
+- Node >= 22 setup (above) is superseded for interactive shells: the fnm
+  PowerShell profile hook (`fnm env --use-on-cd --shell power-shell |
+  Out-String | Invoke-Expression`) provides Node automatically (default
+  alias v22.24.0); the manual `$env:Path` prepend is only needed in
+  headless shells.
+- Deployed 2026-12-14: the site is live at
+  https://larshenriknelson.github.io/InVivoSuite/ (Pages source switched
+  from "Deploy from a branch" to "GitHub Actions"; the docs workflow
+  uploads `docs/_build/html` and deploys). Initially the branch-mode
+  deploy served the rendered README at the site URL.
+- Routing fix: an explicit `site.projects: [{slug: invivosuite, path: .}]`
+  routed every page under `/invivosuite/` with no page at the BASE_URL
+  root, so the landing URL 404'd and deep links carried a doubled segment.
+  The block was removed — the implicit single project serves at the root,
+  matching upstream single-project sites (e.g.
+  jupyter-book/example-landing-pages). Verified via the regenerated
+  `myst.xref.json`/`objects.inv` (routes `/`, `/installation`, ...).
+- The `myst-no-css` `<dialog>` baked into every exported page ("Site not
+  loading correctly? ... incorrect BASE_URL configuration") is inert: the
+  theme opens it only when the stylesheet fails to apply, so its presence
+  in raw HTML is normal on a healthy deploy.
