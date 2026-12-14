@@ -7,9 +7,10 @@ It intentionally avoids `neo`/`quantities` unit arrays — everything is plain N
 ## Environment & Commands
 
 - Package manager: **uv**. Python >= 3.10 (repo pins 3.12 via `.python-version`).
-- `uv sync` — install/sync the venv (creates `.venv`). Dev extras (pytest, ruff) install automatically from the `dev` group.
+- `uv sync` — install/sync the venv (creates `.venv`). Dev extras (pytest, ruff, ty) install automatically from the `dev` group.
 - `uv run pytest` — run the test suite (also: `.venv\Scripts\python -m pytest`).
 - `uv run ruff check .` — lint (config in `pyproject.toml`; F401/F403 ignored).
+- `uv run ty check` — type checking (Astral, same ecosystem as ruff/uv; config in `pyproject.toml`). Pre-existing diagnostics are baselined in `ty-baseline.json`, so only new diagnostics fail.
 - Windows is required only for PL2 → HDF5 conversion (Plexon DLL in `invivosuite/acq/bin`). All other functionality is platform independent.
 
 ## Repository map
@@ -118,6 +119,16 @@ It intentionally avoids `neo`/`quantities` unit arrays — everything is plain N
 
 ## Testing
 
+- Type checking uses `ty` (same Astral ecosystem as ruff/uv). Pre-existing
+  diagnostics are recorded in `ty-baseline.json`; `ty check` fails only on
+  diagnostics not in the baseline, so new code must be type-clean while legacy
+  noise stays recorded instead of silently suppressed. When a fix removes
+  baselined diagnostics, refresh with `uv run ty check --update-baseline` and
+  verify the diff shrank rather than grew. After upgrading `ty`, re-run
+  `--update-baseline` (the baseline format is preview and may change between
+  releases) and review the diff. Inline suppression uses `ty: ignore`
+  comments. The two legacy modules with syntax errors are excluded from ty as
+  well as ruff.
 - `tests/conftest.py` builds a small synthetic HDF5 recording + fake Kilosort
   directory (fixtures `synthetic_manager` / `synthetic_path`), so the manager
   classes can be exercised without real data (`synthetic_manager` is a

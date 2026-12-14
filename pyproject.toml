@@ -60,6 +60,27 @@ extend-exclude = [
 # F401/F403 ok (re-export style). F841 (unused locals) is noisy in research code.
 ignore = ["F401", "F403", "F841"]
 
+
+[tool.ty]
+# Adoption uses a diagnostic baseline: existing diagnostics are recorded in
+# ty-baseline.json (refresh with `uv run ty check --update-baseline`) and only
+# NEW diagnostics fail the check. The baseline format is preview and may change
+# between ty releases — after upgrading ty, re-run --update-baseline and review
+# the file's diff.
+baseline = "ty-baseline.json"
+
+[tool.ty.environment]
+# Matches .python-version and the CI matrix.
+python-version = "3.12"
+
+[tool.ty.src]
+# Same legacy modules excluded from ruff (see above): they contain pre-existing
+# syntax errors and cannot be type checked.
+exclude = [
+    "invivosuite/asymp_pdc/pdc.py",
+    "invivosuite/functions/curve_fit.py",
+]
+
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",
