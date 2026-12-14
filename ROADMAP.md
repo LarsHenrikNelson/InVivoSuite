@@ -11,6 +11,7 @@ Task format and conventions: `roadmap/_template.md`.
 | [STTC cleanup and correctness fixes](roadmap/sttc-cleanup.md) | done | — |
 | [Surrogate-null API (per-null config objects, lognormal removal)](roadmap/sttc-null-config.md) | done | — |
 | [Surrogate module split + PPC circular-shift null](roadmap/surrogate-module.md) | done | — |
+| [Structure-aware surrogate nulls](roadmap/structure-aware-surrogates.md) | unscheduled | surrogate-module |
 
 ## Future / optional (not scheduled)
 
