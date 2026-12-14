@@ -1,5 +1,8 @@
 ---
 short_title: InVivoSuite
+kernelspec:
+  name: python3
+  display_name: Python 3
 ---
 
 # InVivoSuite
