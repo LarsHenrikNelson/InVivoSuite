@@ -2,6 +2,7 @@
 
 Status: in flight
 Depends on: none
+Next: Phase 3 — needs the maintainer to pick a recording; then `tools/trim_recording.py` → GitHub release → fill `invivosuite/examples.py`. Phase 4 chapters can proceed independently.
 
 ## Motivation
 
@@ -57,8 +58,10 @@ maintainer already used).
   chapters stay `execute: skip: true` until the first data release is
   published (Phase 3 flip).
 - Environment findings from bring-up:
-  - MyST requires **Node >= 22** (`myst` refuses older versions). This
-    machine has fnm — build with Node 22.24.0 on PATH, e.g.
+  - MyST requires **Node >= 22** (`myst` refuses older versions). Interactive
+    PowerShell gets it from the fnm profile hook (`fnm env --use-on-cd
+    --shell power-shell | Out-String | Invoke-Expression`, default alias
+    v22.24.0); headless/agent shells need
     `$env:Path = "$env:APPDATA\fnm\node-versions\v22.24.0\installation;$env:Path"`.
   - The book-theme **static-export prerender currently 404s on the root
     route on this Windows machine** — reproduced with a minimal stock
@@ -72,11 +75,6 @@ maintainer already used).
   - Site TOC is explicit in `myst.yml` (the implicit toc drops the index
     page); the 84 generated reference pages are pulled in with a
     `pattern:` glob.
-- Node >= 22 setup (above) is superseded for interactive shells: the fnm
-  PowerShell profile hook (`fnm env --use-on-cd --shell power-shell |
-  Out-String | Invoke-Expression`) provides Node automatically (default
-  alias v22.24.0); the manual `$env:Path` prepend is only needed in
-  headless shells.
 - Deployed 2026-12-14: the site is live at
   https://larshenriknelson.github.io/InVivoSuite/ (Pages source switched
   from "Deploy from a branch" to "GitHub Actions"; the docs workflow

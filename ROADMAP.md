@@ -1,14 +1,17 @@
 # InVivoSuite Roadmap
 
-One file per project under `roadmap/`; this index only tracks what is active.
-Task format and conventions: `roadmap/_template.md`.
+One file per project under `roadmap/`; each file's `Next:` line names the
+step to pick up. Keep the Status column in sync with the file's `Status:`
+line. Task format and conventions: `roadmap/_template.md`; workflow: the
+"Workflow" section of `AGENTS.md`. Unscheduled and user-run items are
+started only when the maintainer asks.
 
 | Project | Status | Depends on |
 |---|---|---|
 | [Spike-free CSD for spike–phase analysis](roadmap/spike-free-csd.md) | user-run (Phase 4) | — |
-| [Acq store decoupling (format-agnostic backend seam)](roadmap/acq-store-decoupling.md) | in flight | — |
 | [Public docs site (MyST book + API reference)](roadmap/docs-site.md) | in flight (scaffold + generator + 3 chapters done; example data pending) | — |
 | [NWB support (read path + state backends)](roadmap/nwb-support.md) | in flight (5a/5b export + Units append done; read path unscheduled) | acq-store-decoupling |
+| [Acq store decoupling (format-agnostic backend seam)](roadmap/acq-store-decoupling.md) | done | — |
 | [STTC cleanup and correctness fixes](roadmap/sttc-cleanup.md) | done | — |
 | [Surrogate-null API (per-null config objects, lognormal removal)](roadmap/sttc-null-config.md) | done | — |
 | [Surrogate module split + PPC circular-shift null](roadmap/surrogate-module.md) | done | — |
