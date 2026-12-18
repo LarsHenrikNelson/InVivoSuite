@@ -2,7 +2,7 @@
 
 Status: in flight (Phases 0-2 done)
 Depends on: surrogate-module
-Next: Phase 3 (operational-time dithering)
+Next: Phase 2b (observed-anchored joint-ISI dither), then Phase 3
 
 ## Motivation
 
@@ -100,6 +100,26 @@ without new statistics code.
       p = 2/201 on identical trains; burst flagship 13-14/60 flagged with
       CSM (seeds 4/7/8) vs adaptive dither 4/60 — see Notes; the test
       asserts the cheaper mean-z form (< 2.5; `dither=inf` > 5).
+- [ ] **Phase 2b — observed-anchored joint-ISI dither (follow-up to
+      Phase 2).** `joint_isi` is anti-conservative on sparse bursty units
+      (see Notes, "Sparse units"): its draws come from the smoothed
+      population density, which shifts the burst span — and with it the
+      STTC tile coverage — by 1-2 null SDs, and on sparse trains the null
+      spread collapses to that coverage term. Prototype a variant whose
+      draws are re-centered on each spike's own observed position
+      (e.g. use the conditional line density as a *shape* around the
+      observed `x = log(a / b)` rather than as an absolute density, or
+      symmetrize the draw so the displacement is zero-mean like
+      `adaptive_dither`), keeping the joint-ISI preservation. Ship it
+      either as an argument of `JointISINull` (e.g. `anchored: bool`) or
+      as a new null; decide by whether the dense-train behavior must stay
+      bit-identical to the current `joint_isi` (then a flag defaulting to
+      the current behavior, or a new name) or the anchored form simply
+      replaces it as the default.
+      *Acceptance:* `test_joint_isi_level_on_sparse_bursty_trains` passes
+      (remove its strict `xfail`; currently 12/20 rejects, bound <= 4);
+      the Phase 2 checks still hold (joint-ISI TV, lag-1 correlation,
+      bursty short-ISI fraction, dense level/power, flagship mean z).
 - [ ] **Phase 3 — time-rescaled (operational-time) dithering
       (`OperationalDitherNull`, name `operational_dither`).** Estimate the
       ISI density (KDEpy is already a dependency; the `_fit_iei` parametric
@@ -188,6 +208,29 @@ without new statistics code.
   `dither=inf` (elephant's "fast" mode) is unsafe on bursty trains (mean
   z +7.9): an edge spike jumps to the `(short, long)` mode at the end of
   the previous burst; documented on `JointISINull.dither`.
+- Sparse units (found 2026-12-18, after Phase 2 landed). Sparse
+  Poisson-like units (0.2-0.5 Hz) are fine: ISIs >> dither, so the
+  constant-sum line spans a sliver of the log grid, the density is flat
+  across it and `joint_isi` reduces to uniform +/- dither (displacement SD
+  0.56-0.57 of dither vs 0.577 uniform; identical trains p = 0.01).
+  Sparse *bursty* units (~0.2 bursts/s, ~120 spikes / 100 s) break the
+  level: 22/40 independent pairs rejected vs 0/40 for `adaptive_dither`.
+  The grid is not empty (0/93 lines hit the uniform fallback). Mechanism:
+  without chance coincidences the STTC sits on its floor
+  `-(T_A + T_B) / 2`, the null SD collapses to ~1e-4 (coverage only), and
+  the population-density draws bias the burst span, hence T, by 1-2 null
+  SDs (observed -0.0046 vs null mean -0.0047) — a meaningless 2e-4 STTC
+  difference flagged as significant. The bias scales with smoothing
+  (`sigma` 0.05 / 0.15 / 0.3: 14 / 22 / 34 of 40; `use_sqrt` 22/40);
+  `dither=0.005` gives 0/40 at a power cost. `adaptive_dither` survives
+  because its displacements are exactly zero-mean per spike. Pinned by a
+  strict-xfail test; fix scheduled as Phase 2b.
+- Burst-preserving dithers lose power when `dt` exceeds the within-burst
+  ISI (inherent, not a bug): a null that keeps bursts keeps their
+  coincidences. On identical sparse bursty trains (`dt` = 5 ms, burst
+  ISIs ~4 ms) `adaptive_dither` gives p = 1.0 and `joint_isi` p ~ 0.15,
+  while uniform jitter detects them. Such nulls only test synchrony finer
+  than the burst ISI; documented on both config docstrings.
 - Open questions to settle at scheduling: (b) a canonical citation and precise definition for
   pattern jitter — the spike-centered-jitter critique literature and the
   NEUROSTR robustness methods are the closest references so far; (c) GLM bin
