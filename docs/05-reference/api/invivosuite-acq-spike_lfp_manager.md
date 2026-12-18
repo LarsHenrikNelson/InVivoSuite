@@ -265,7 +265,8 @@ Pairwise STTC between all clusters with the numba implementation.
 The STTC is only interpretable while the tiles of both trains cover
 a modest fraction of the analysis window; with a large ``dt`` (or
 very dense units) the coverage saturates and the coefficient becomes
-``nan`` (unmeasurable) instead of a spuriously perfect value.
+``nan`` (unmeasurable) instead of a spuriously perfect value. Pairs
+involving a unit without spikes in the window are ``nan`` as well.
 
 **Parameters:**
 

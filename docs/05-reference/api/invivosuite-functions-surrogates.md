@@ -22,7 +22,7 @@ generated with the pre-refactor API.
 
 ### `PoissonNull`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L83)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L86)
 
 Rate-matched renewal null with shifted-exponential inter-event intervals.
 
@@ -32,7 +32,8 @@ with ``scale = 1 / rate - refractory``, so the mean IEI is exactly
 ``1 / rate``. A ``None`` refractory auto-fits the dead time as the
 minimum observed IEI of that train (the exact location MLE of the
 shifted exponential); an explicit value keeps the mean IEI at
-``1 / rate``.
+``1 / rate``. Surrogate trains with no spike inside the window are
+redrawn, i.e. the null is conditioned on at least one spike.
 
 **Attributes:**
 
@@ -41,7 +42,7 @@ shifted exponential); an explicit value keeps the mean IEI at
 
 ### `ISIShuffleNull`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L106)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L110)
 
 IEI-permutation null.
 
@@ -53,7 +54,7 @@ drift.
 
 ### `CircularShiftNull`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L117)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L121)
 
 Circular time-shift null, the most conservative option.
 
@@ -70,7 +71,7 @@ grid (see ``surrogate_support``); float spike times admit a continuum.
 
 ### `JitterNull`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L136)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L140)
 
 Uniform-jitter null.
 
@@ -84,7 +85,7 @@ least a few times the dependence time scale (for the STTC ``dt``).
 
 ### `Trains`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L186)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L190)
 
 Two sorted spike trains on a shared, validated analysis window.
 
@@ -96,7 +97,7 @@ Two sorted spike trains on a shared, validated analysis window.
 
 ### `NullPrep`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L236)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L240)
 
 Validated inputs and per-null constants for surrogate generation.
 
@@ -111,7 +112,7 @@ Validated inputs and per-null constants for surrogate generation.
 
 ### `SurrogateDraw`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L460)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L489)
 
 Surrogate spike trains for one chunk of draws.
 
@@ -124,7 +125,7 @@ leaves ``mat1 = None`` (train 1 is kept fixed by definition).
 
 ### `SurrogateStream`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L477)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L506)
 
 ```python
 SurrogateStream(prep: NullPrep, rng: int | np.random.Generator | None)
@@ -145,7 +146,7 @@ consumption pattern.
 
 #### `SurrogateStream.draw`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L495)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L524)
 
 ```python
 draw(rows: int) -> SurrogateDraw
@@ -155,7 +156,7 @@ Draw exactly ``rows`` new surrogate trains.
 
 ### `CSMTail`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L585)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L632)
 
 ```python
 CSMTail(alpha: float, eps: float, min_reps: int = 1)
@@ -182,7 +183,7 @@ true tail probability is uniformly below ``eps``.
 
 #### `CSMTail.update`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L615)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L662)
 
 ```python
 update(indicators: np.ndarray) -> str | None
@@ -195,14 +196,14 @@ fires; later samples of the same chunk do not change it.
 
 ### `SignificanceResult`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L686)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L735)
 
 Result of a sequential surrogate significance test.
 
 **Attributes:**
 
 - **p_value** (`float`) — Conventional two-sided add-one Monte-Carlo p-value (Phipson & Smyth 2010) computed from the drawn surrogates.
-- **ci_low** (`float`) — Lower end of the confidence interval for the exceedance probability of the smaller tail (the quantity the decision is based on).
+- **ci_low** (`float`) — Lower end of the confidence interval for the exceedance probability of the smaller tail (the quantity the decision is based on). For a certified decision it is the deciding tail's interval at its stopping time, so it lies entirely below ("reject") or above ("fail_to_reject") ``alpha / 2``; for "inconclusive" it uses all drawn surrogates.
 - **ci_high** (`float`) — Upper end of that interval.
 - **decision** (`Literal['reject', 'fail_to_reject', 'inconclusive']`) — "reject" = significant at ``alpha``; "fail_to_reject" = both tails certified above ``alpha / 2``; "inconclusive" = truncated at ``max_reps`` without a certified decision.
 - **reps** (`int`) — Number of surrogates that were drawn.
@@ -213,7 +214,7 @@ Result of a sequential surrogate significance test.
 
 ### `as_generator`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L58)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L61)
 
 ```python
 as_generator(rng: int | np.random.Generator | None) -> np.random.Generator
@@ -231,7 +232,7 @@ Normalize an ``rng`` argument to a ``numpy.random.Generator``.
 
 ### `multiset_permutations`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L74)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L77)
 
 ```python
 multiset_permutations(values: np.ndarray) -> int
@@ -241,7 +242,7 @@ Number of distinct permutations of a sequence (multinomial count).
 
 ### `as_null_model`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L167)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L171)
 
 ```python
 as_null_model(null: NullModel) -> PoissonNull | ISIShuffleNull | CircularShiftNull | JitterNull
@@ -251,7 +252,7 @@ Normalize a ``null`` argument to a null-model config instance.
 
 ### `prepare_trains`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L205)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L209)
 
 ```python
 prepare_trains(spk_times_1: np.ndarray, spk_times_2: np.ndarray, start: float | int, stop: float | int) -> Trains
@@ -272,7 +273,7 @@ Sort, convert and validate two spike trains on a common window.
 
 ### `null_prep`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L262)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L266)
 
 ```python
 null_prep(trains: Trains, null: NullModel, scale: float | None = None, default_min_shift: float | None = None, default_jitter_window: float | None = None) -> NullPrep
@@ -299,7 +300,7 @@ default must pass the values explicitly.
 
 ### `prepare_null`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L371)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L382)
 
 ```python
 prepare_null(spk_times_1: np.ndarray, spk_times_2: np.ndarray, start: float | int, stop: float | int, null: NullModel, **kwargs) -> NullPrep
@@ -309,7 +310,7 @@ One-shot ``prepare_trains`` + ``null_prep`` (see ``null_prep``).
 
 ### `support_from_prep`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L531)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L560)
 
 ```python
 support_from_prep(prep: NullPrep) -> int | float
@@ -319,7 +320,7 @@ Distinct surrogate realizations available under the prepared null.
 
 ### `warn_limited_support`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L546)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L575)
 
 ```python
 warn_limited_support(support: int | float, method: str, label: str, value: int) -> None
@@ -329,7 +330,7 @@ Warn that the requested number of draws exceeds the null's support.
 
 ### `surrogate_p_value`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L561)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L590)
 
 ```python
 surrogate_p_value(observed: float, dist: np.ndarray) -> float
@@ -341,6 +342,11 @@ Uses the add-one correction (Phipson & Smyth 2010): each tail is estimated
 as ``(1 + count) / (reps + 1)``, so the p-value is never zero and the
 smallest attainable value is ``2 / (reps + 1)``.
 
+Non-finite surrogates (an unmeasurable statistic, e.g. a saturated STTC)
+belong to neither tail; counting them in ``reps`` would shrink both
+tails and make the test anti-conservative. They are dropped with a
+warning, so the null is conditioned on the statistic being defined.
+
 **Parameters:**
 
 - **observed** (`float`) — Observed statistic value.
@@ -350,9 +356,13 @@ smallest attainable value is ``2 / (reps + 1)``.
 
 - **float** `float` — Two-sided p-value in ``(0, 1]``.
 
+**Warns:**
+
+- `UserWarning` — If ``dist`` contains non-finite values.
+
 ### `csm_interval`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L644)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L691)
 
 ```python
 csm_interval(n: int, s: int, eps: float) -> tuple[float, float]
@@ -366,7 +376,7 @@ sequence covers ``p`` with probability at least ``1 - eps``.
 
 ### `sequential_mc_test`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L717)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates.py#L769)
 
 ```python
 sequential_mc_test(observed: float, draw, alpha: float = 0.05, risk_eps: float = 0.05, max_reps: int = 10000, min_reps: int = 100, chunk_reps: int = 128) -> SignificanceResult
@@ -398,9 +408,14 @@ between the two tails and the two decision directions via the union
 bound). Under a true null the unconditional false-"reject" rate is
 approximately ``alpha``.
 
+Non-finite surrogate values (an unmeasurable statistic) are kept in
+``surrogates`` and counted in ``reps`` but excluded from the exceedance
+streams, the p-value and the interval, i.e. the test is conditional on
+the statistic being defined.
+
 **Parameters:**
 
-- **observed** (`float`) — Observed statistic value.
+- **observed** (`float`) — Observed statistic value (must be finite).
 - **draw** (`callable`) — ``draw(rows) -> np.ndarray`` returning ``rows`` new surrogate statistic values; it must consume its random source in a reproducible order for seeded reproducibility.
 - **alpha** (`float`, default: `0.05`) — Significance threshold of the two-sided test. Pre-registered: changing it requires re-running. Defaults to 0.05.
 - **risk_eps** (`float`, default: `0.05`) — Uniform bound on the resampling risk (probability of a decision differing from the exhaustive one). Defaults to 0.05.

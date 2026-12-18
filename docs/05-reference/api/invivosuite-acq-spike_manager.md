@@ -39,7 +39,7 @@ cluster_spike_ids(cluster_id: int, start: int = 0, end: int = 0)
 
 #### `SpkManager.get_cluster_templates`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L79)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L82)
 
 ```python
 get_cluster_templates(cluster_id: int) -> np.ndarray
@@ -47,7 +47,7 @@ get_cluster_templates(cluster_id: int) -> np.ndarray
 
 #### `SpkManager.get_cluster_template_waveforms`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L83)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L86)
 
 ```python
 get_cluster_template_waveforms(cluster_id: int) -> np.ndarray
@@ -55,7 +55,7 @@ get_cluster_template_waveforms(cluster_id: int) -> np.ndarray
 
 #### `SpkManager.get_cluster_best_template_waveform`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L86)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L89)
 
 ```python
 get_cluster_best_template_waveform(cluster_id: int, nchans: int = 4) -> np.ndarray
@@ -63,7 +63,7 @@ get_cluster_best_template_waveform(cluster_id: int, nchans: int = 4) -> np.ndarr
 
 #### `SpkManager.get_cluster_spike_times`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L100)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L103)
 
 ```python
 get_cluster_spike_times(cluster_id: int, fs: float | None = None, output_type: OUTPUT_TYPE = 'sample', start: int = 0, end: int = 0) -> np.ndarray
@@ -86,7 +86,7 @@ function unmodified.
 
 #### `SpkManager.get_spike_times`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L132)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L135)
 
 ```python
 get_spike_times(fs: int | None = None, output_type: OUTPUT_TYPE = 'sample', accepted: bool = False, start: int = 0, end: int = 0)
@@ -94,7 +94,7 @@ get_spike_times(fs: int | None = None, output_type: OUTPUT_TYPE = 'sample', acce
 
 #### `SpkManager.get_cluster_spike_amplitudes`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L163)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L166)
 
 ```python
 get_cluster_spike_amplitudes(cluster_id: int, start: int = 0, end: int = 0) -> np.ndarray
@@ -102,7 +102,7 @@ get_cluster_spike_amplitudes(cluster_id: int, start: int = 0, end: int = 0) -> n
 
 #### `SpkManager.set_accepted_units`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L169)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L172)
 
 ```python
 set_accepted_units(accepted_units: list[bool] | NDArray[np.bool])
@@ -110,7 +110,7 @@ set_accepted_units(accepted_units: list[bool] | NDArray[np.bool])
 
 #### `SpkManager.get_binary_spike_cluster`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L174)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L177)
 
 ```python
 get_binary_spike_cluster(cluster_id: int, start: int = 0, end: int = 0) -> np.ndarray
@@ -118,7 +118,7 @@ get_binary_spike_cluster(cluster_id: int, start: int = 0, end: int = 0) -> np.nd
 
 #### `SpkManager.get_continuous_spike_cluster`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L184)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L187)
 
 ```python
 get_continuous_spike_cluster(cluster_id: int, fs: float = 40000.0, nperseg: int = 1, window: spkf.Windows = 'boxcar', sigma: float = 200, method: spkf.Methods = 'convolve', start: int = 0, end: int = 0)
@@ -126,7 +126,7 @@ get_continuous_spike_cluster(cluster_id: int, fs: float = 40000.0, nperseg: int 
 
 #### `SpkManager.get_reconstucted_cluster`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L210)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L213)
 
 ```python
 get_reconstucted_cluster(cluster_id: int, start: int = 0, end: int = 0) -> np.ndarray
@@ -134,7 +134,7 @@ get_reconstucted_cluster(cluster_id: int, start: int = 0, end: int = 0) -> np.nd
 
 #### `SpkManager.get_binned_spike_cluster`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L227)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L230)
 
 ```python
 get_binned_spike_cluster(cluster_id: int, nperseg: int, start: int = 0, end: int = 0) -> np.ndarray
@@ -142,7 +142,7 @@ get_binned_spike_cluster(cluster_id: int, nperseg: int, start: int = 0, end: int
 
 #### `SpkManager.get_channel_clusters`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L237)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L240)
 
 ```python
 get_channel_clusters(center: int | None = None, accepted: bool = False) -> dict[int, list[int]]
@@ -150,7 +150,7 @@ get_channel_clusters(center: int | None = None, accepted: bool = False) -> dict[
 
 #### `SpkManager.get_cluster_channels`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L252)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L255)
 
 ```python
 get_cluster_channels(center: int | None = None, accepted: bool = False) -> np.ndarray
@@ -158,7 +158,7 @@ get_cluster_channels(center: int | None = None, accepted: bool = False) -> np.nd
 
 #### `SpkManager.get_cluster_channel`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L265)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L268)
 
 ```python
 get_cluster_channel(cluster_id: int, center: int | None = None) -> int
@@ -166,7 +166,7 @@ get_cluster_channel(cluster_id: int, center: int | None = None) -> int
 
 #### `SpkManager.get_raster`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L292)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L295)
 
 ```python
 get_raster(bin_size=1, jitter=1, start: int = 0, end: int = 0, accepted: bool = False, dtype: Literal['int', 'bool'] = 'bool') -> tuple[np.ndarray, np.ndarray]
@@ -189,7 +189,7 @@ Generate a raster plot of spike times. The raster can be binned and have jitter 
 
 #### `SpkManager.get_binned_spikes_channel`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L363)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L366)
 
 ```python
 get_binned_spikes_channel(nperseg: int = 1, channel: int | None = None, start: int = 0, end: int = 0, accepted: bool = False) -> tuple[np.ndarray, np.ndarray, np.ndarray]
@@ -197,7 +197,7 @@ get_binned_spikes_channel(nperseg: int = 1, channel: int | None = None, start: i
 
 #### `SpkManager.get_continuous_spikes_channel`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L387)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L390)
 
 ```python
 get_continuous_spikes_channel(channel: int | None = None, nperseg: int = 1, fs: float = 40000.0, window: spkf.Windows = 'boxcar', sigma: float = 200, method: spkf.Methods = 'convolve', start: int = 0, end: int = 0, accepted: bool = False, aggregrate: bool = False, dtype: Literal['f32', 'f64', 'f16'] = 'f32') -> tuple[np.ndarray, np.ndarray, np.ndarray]
@@ -205,7 +205,7 @@ get_continuous_spikes_channel(channel: int | None = None, nperseg: int = 1, fs: 
 
 #### `SpkManager.get_cluster_spike_properties`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L442)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L445)
 
 ```python
 get_cluster_spike_properties(cluster_id: int, fs: float = 40000, start: int = 0, end: int = 0, isi_threshold: float = 0.0015, R: float = 0.005, min_isi: float = 0.0, nperseg: int = 40, output_type: Literal['sec', 'ms'] = 'sec')
@@ -213,7 +213,7 @@ get_cluster_spike_properties(cluster_id: int, fs: float = 40000, start: int = 0,
 
 #### `SpkManager.get_spike_properties`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L525)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L528)
 
 ```python
 get_spike_properties(fs: float = 40000, start: int = 0, end: int = 0, isi_threshold: float = 0.0015, R: float = 0.005, min_isi: float = 0.0, nperseg: int = 40, output_type: Literal['sec', 'ms'] = 'sec')
@@ -221,7 +221,7 @@ get_spike_properties(fs: float = 40000, start: int = 0, end: int = 0, isi_thresh
 
 #### `SpkManager.get_template_properties`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L557)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L560)
 
 ```python
 get_template_properties(templates: np.ndarray, waveforms: np.ndarray | None = None, center: int = 41, nchans: int = 4, total_chans: int = 64, upsample_factor: int = 2)
@@ -229,7 +229,7 @@ get_template_properties(templates: np.ndarray, waveforms: np.ndarray | None = No
 
 #### `SpkManager.get_burst_properties`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L591)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L594)
 
 ```python
 get_burst_properties(min_count: int = 5, min_dur: float = 0.01, max_start: float = 0.17, max_int: float = 0.3, max_end: float = 0.34, R: float = 0.005, output_type: Literal['sec', 'ms', 'sample'] = 'sec', fs: float = 40000, start: int = 0, end: int = 0)
@@ -237,7 +237,7 @@ get_burst_properties(min_count: int = 5, min_dur: float = 0.01, max_start: float
 
 #### `SpkManager.get_properties`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L629)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L632)
 
 ```python
 get_properties(templates: np.ndarray | None = None, fs: float = 40000, center=41, nchans: int = 4, total_chans: int = 64, upsample_factor: int = 2, isi_threshold: float = 0.0015, nperseg: int = 40, min_isi: float = 0.0, min_count: int = 5, min_dur: float = 0.01, max_start: float = 0.17, max_int: float = 0.3, max_end: float = 0.34, start: int = 0, end: int = 0, output_type: Literal['sec', 'ms', 'sample'] = 'sec') -> tuple[dict, dict]
@@ -245,7 +245,7 @@ get_properties(templates: np.ndarray | None = None, fs: float = 40000, center=41
 
 #### `SpkManager.get_cluster_binary_burst`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L683)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L686)
 
 ```python
 get_cluster_binary_burst(cluster_id: int, fs: float, min_count: int = 3, min_dur: float = 0.01, max_start: float = 0.17, max_int: float = 0.3, max_end: float = 0.34, nperseg: int = 1, dt: int = 0, start: int = 0, end: int = 0)
@@ -253,7 +253,7 @@ get_cluster_binary_burst(cluster_id: int, fs: float, min_count: int = 3, min_dur
 
 #### `SpkManager.get_channel_binary_burst`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L719)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L722)
 
 ```python
 get_channel_binary_burst(channel: int | None = None, min_count: int = 3, min_dur: float = 0.01, max_start: float = 0.17, max_int: float = 0.3, max_end: float = 0.34, nperseg: int = 1, start: int = 0, end: int = 0)
@@ -261,7 +261,7 @@ get_channel_binary_burst(channel: int | None = None, min_count: int = 3, min_dur
 
 #### `SpkManager.get_cluster_bursts`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L765)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L768)
 
 ```python
 get_cluster_bursts(cluster_id: int, min_count: int = 3, min_dur: float = 0.01, max_start: float = 0.17, max_int: float = 0.3, max_end: float = 0.34, output_type: OUTPUT_TYPE = 'sec', fs: float = 40000, start: int = 0, end: int = 0) -> list[np.ndarray]
@@ -269,7 +269,7 @@ get_cluster_bursts(cluster_id: int, min_count: int = 3, min_dur: float = 0.01, m
 
 #### `SpkManager.get_cluster_burst_properties`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L795)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L798)
 
 ```python
 get_cluster_burst_properties(cluster_id: int, min_count: int = 3, min_dur: float = 0.01, max_start: float = 0.17, max_int: float = 0.3, max_end: float = 0.34, output_type: Literal['sec', 'ms', 'sample'] = 'sec', fs: float = 40000, start: int = 0, end: int = 0) -> tuple[dict[str, float], dict[str, np.ndarray], list[np.ndarray]]
@@ -277,7 +277,7 @@ get_cluster_burst_properties(cluster_id: int, min_count: int = 3, min_dur: float
 
 #### `SpkManager.save_properties_phy`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L824)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L827)
 
 ```python
 save_properties_phy(fs: int = 40000, center: int = 41, nchans: int = 4, total_chans: int = 64, start: int = 0, end: int = 0)
@@ -285,7 +285,7 @@ save_properties_phy(fs: int = 40000, center: int = 41, nchans: int = 4, total_ch
 
 #### `SpkManager.extract_waveforms`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L951)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L954)
 
 ```python
 extract_waveforms(nchans: int = 4, waveform_length: int = 82, center: int = 41, ref_type: Literal['none', 'cmr', 'car'] = 'cmr', ref_probe: str = 'all', map_channel: bool = False, probe: str = 'all', start: int = 0, end: int = 0, chunk_size: int = 240000, acq_type: Literal['spike', 'lfp', 'wideband'] = 'spike', subtract: bool = False)
@@ -293,7 +293,7 @@ extract_waveforms(nchans: int = 4, waveform_length: int = 82, center: int = 41, 
 
 #### `SpkManager.export_phy_waveforms`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L1065)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L1068)
 
 ```python
 export_phy_waveforms(nchans: int = 4, waveform_length: int = 82, center: int = 41, ref_type: Literal['none', 'cmr', 'car'] = 'cmr', ref_probe: str = 'all', map_channel: bool = False, probe: str = 'all', start: int = 0, end: int = 0, chunk_size: int = 240000, dtype: Literal['f64', 'f32', 'f16', 'i32', 'i16'] = 'f64', subtract: bool = False)
@@ -301,7 +301,7 @@ export_phy_waveforms(nchans: int = 4, waveform_length: int = 82, center: int = 4
 
 #### `SpkManager.extract_templates`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L1149)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L1152)
 
 ```python
 extract_templates(spike_waveforms: np.ndarray, total_chans: int = 64, start: int = 0, end: int = 0)
@@ -309,7 +309,7 @@ extract_templates(spike_waveforms: np.ndarray, total_chans: int = 64, start: int
 
 #### `SpkManager.save_templates`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L1202)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L1205)
 
 ```python
 save_templates(nchans: int = 4, waveform_length: int = 82, center: int = 41, ref_type: Literal['none', 'cmr', 'car'] = 'cmr', ref_probe: str = 'all', map_channel: bool = False, probe: str = 'all', start: int = 0, end: int = 0, chunk_size: int = 240000, dtype: Literal['f64', 'f32', 'f16', 'i32', 'i16'] = 'f32')
@@ -317,7 +317,7 @@ save_templates(nchans: int = 4, waveform_length: int = 82, center: int = 41, ref
 
 #### `SpkManager.export_to_phy`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L1283)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L1286)
 
 ```python
 export_to_phy(nchans: int = 4, waveform_length: int = 82, center: int = 41, ref_type: Literal['none', 'cmr', 'car'] = 'cmr', ref_probe: str = 'all', map_channel: bool = False, probe: str = 'all', start: int = 0, end: int = 0, chunk_size: int = 480000, dtype: Literal['f64', 'f32', 'f16', 'i32', 'i16'] = 'f32', subtract: bool = False)
@@ -325,7 +325,7 @@ export_to_phy(nchans: int = 4, waveform_length: int = 82, center: int = 41, ref_
 
 #### `SpkManager.compute_sttc`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L1326)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L1329)
 
 ```python
 compute_sttc(dt: float = 25.0, start: int = 0, end: int = 0, output_type: OUTPUT_TYPE = 'ms', fs: float = 40000.0, accepted: bool = False)
@@ -336,7 +336,8 @@ Pairwise STTC between all clusters with the numba implementation.
 The STTC is only interpretable while the tiles of both trains cover
 a modest fraction of the analysis window; with a large ``dt`` (or
 very dense units) the coverage saturates and the coefficient becomes
-``nan`` (unmeasurable) instead of a spuriously perfect value.
+``nan`` (unmeasurable) instead of a spuriously perfect value. Pairs
+involving a unit without spikes in the window are ``nan`` as well.
 
 **Parameters:**
 
@@ -356,7 +357,7 @@ very dense units) the coverage saturates and the coefficient becomes
 
 #### `SpkManager.compute_correlation`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L1431)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L1435)
 
 ```python
 compute_correlation(dt: float = 200.0, start: int = 0, end: int = 0, output_type: OUTPUT_TYPE = 'sample', fs: float = 40000.0)
@@ -364,7 +365,7 @@ compute_correlation(dt: float = 200.0, start: int = 0, end: int = 0, output_type
 
 #### `SpkManager.synchronous_periods`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L1483)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L1487)
 
 ```python
 synchronous_periods(threshold: float = 3.0, threshold_type: Literal['relative', 'absolute'] = 'relative', min_length: float = 0, window: spkf.Windows = 'gaussian', sigma: float = 200, method: spkf.Methods = 'convolve', fs: float = 40000.0, nperseg: int = 1, start: int = 0, end: int = 0, accepted: bool = False)
@@ -372,7 +373,7 @@ synchronous_periods(threshold: float = 3.0, threshold_type: Literal['relative', 
 
 #### `SpkManager.ei_balance`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L1538)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L1542)
 
 ```python
 ei_balance(nperseg: int = 1, start: int = 0, end: int = 0, accepted: bool = False)
@@ -380,7 +381,7 @@ ei_balance(nperseg: int = 1, start: int = 0, end: int = 0, accepted: bool = Fals
 
 #### `SpkManager.isttc`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L1577)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L1581)
 
 ```python
 isttc(dt: float = 25, start_lag: float | None = None, nlags: int = 50, max_lag: float = 1000.0, sttc_limit: float = 1.0, start: int = 0, end: int = 0, output_type: OUTPUT_TYPE = 'ms', fs: float = 40000.0, accepted: bool = False)
@@ -388,7 +389,7 @@ isttc(dt: float = 25, start_lag: float | None = None, nlags: int = 50, max_lag: 
 
 #### `SpkManager.lziv_complexity`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L1631)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L1635)
 
 ```python
 lziv_complexity(bin_size=1, jitter=1, start: int = 0, end: int = 0, accepted: bool = False)
@@ -396,7 +397,7 @@ lziv_complexity(bin_size=1, jitter=1, start: int = 0, end: int = 0, accepted: bo
 
 #### `SpkManager.stpr`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L1662)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/acq/spike_manager.py#L1666)
 
 ```python
 stpr(sigma: float, bin_size: int = 1, stpr_width: int = 500, accepted: bool = False, fs: float = 40000, start: int = 0, end: int = 0) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]

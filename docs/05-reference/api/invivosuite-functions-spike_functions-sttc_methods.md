@@ -28,22 +28,26 @@ the numerator of the T statistic of Cutts & Eglen (2014). Overlapping
 tiles are counted once and tiles hanging past the window edges are
 clipped, so the result never exceeds ``stop - start`` (the original C
 port applied only one edge clamp for single-spike trains and could
-return more than the window length). ``spk_train`` must be sorted
-ascending, as every caller in this package guarantees.
+return more than the window length). Tiles lying entirely outside the
+window contribute nothing, so the result is never negative.
+``spk_train`` must be sorted ascending, as every caller in this package
+guarantees.
 
 ### `sttc`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/spike_functions/sttc_methods.py#L116)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/spike_functions/sttc_methods.py#L184)
 
 ```python
-sttc(spk_times_1: np.ndarray, spk_times_2: np.ndarray, dt: float | int, start: float | int, stop: float | int) -> tuple[float | int, int, int, int, int]
+sttc(spk_times_1: np.ndarray, spk_times_2: np.ndarray, dt: float | int, start: float | int, stop: float | int) -> tuple[float, int, int, int, int]
 ```
 
 Numba-accelerated spike time tiling coefficient (Cutts & Eglen 2014).
 
 About 50x faster than the Elephant implementation, which matters when
 thousands of unit pairs are compared. Both spike trains must be sorted
-ascending and lie inside ``[start, stop]``.
+ascending and lie inside ``[start, stop]``; this is checked (O(n)) and a
+``ValueError`` is raised otherwise, because either violation silently
+corrupts the tile coverage and the coincidence counts.
 
 The index is
 ``0.5 * (PA - TB) / (1 - PA * TB) + 0.5 * (PB - TA) / (1 - PB * TA)``
@@ -60,6 +64,10 @@ returned - except for identical trains, which return the limiting value
 1. Keep ``dt`` small enough that both trains tile well under half of
 the window; near saturation the index amplifies sampling noise.
 
+Empty trains: the coefficient is undefined (P has no spikes to average
+over), so ``nan`` is returned with zero coincidence counts. ``nan``
+therefore always means "unmeasurable", never "uncorrelated".
+
 **Parameters:**
 
 - **spk_times_1** (`np.ndarray`) — Sorted spike times of train 1.
@@ -70,15 +78,19 @@ the window; near saturation the index amplifies sampling noise.
 
 **Returns:**
 
-- **float** `float | int` — Spike time tiling coefficient (``nan`` if unmeasurable).
+- **float** `float` — Spike time tiling coefficient (``nan`` if unmeasurable).
 - **int** `int` — Number of spikes in spk_times_1 within dt of spikes in spk_times_2.
 - **int** `int` — Number of spikes in spk_times_1 that occur before their matched spike in spk_times_2.
 - **int** `int` — Number of spikes in spk_times_2 within dt of spikes in spk_times_1.
 - **int** `int` — Number of spikes in spk_times_2 that occur before their matched spike in spk_times_1.
 
+**Raises:**
+
+- `ValueError` — If ``dt`` is not positive, ``stop <= start``, or a train is unsorted, non-finite or outside ``[start, stop]``.
+
 ### `surrogate_support`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/spike_functions/sttc_methods.py#L269)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/spike_functions/sttc_methods.py#L327)
 
 ```python
 surrogate_support(spk_times_1: np.ndarray, spk_times_2: np.ndarray, dt: float | int, start: float | int, stop: float | int, null: NullModel = 'circular_shift') -> int | float
@@ -112,7 +124,7 @@ different surrogates can yield the same coefficient.
 
 ### `sttc_surrogate_dist`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/spike_functions/sttc_methods.py#L361)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/spike_functions/sttc_methods.py#L419)
 
 ```python
 sttc_surrogate_dist(spk_times_1: np.ndarray, spk_times_2: np.ndarray, dt: float | int, start: float | int, stop: float | int, null: NullModel = 'poisson', reps: int = 1000, rng: int | np.random.Generator | None = None) -> np.ndarray
@@ -124,9 +136,13 @@ All times (spike times, ``dt``, ``start``, ``stop`` and the optional
 windows) must be given in one consistent unit - samples, seconds or
 milliseconds, anything works as long as it is the same for every argument.
 Surrogates are generated in vectorized chunks and evaluated with the numba
-STTC in parallel over reps. Both trains must contain spikes, lie inside
-``[start, stop]`` and have a rate high enough that surrogate trains are
-non-empty.
+STTC in parallel over reps. Both trains must contain spikes and lie
+inside ``[start, stop]``. Renewal ("poisson") surrogate trains that come
+out empty are redrawn (the null is conditioned on at least one spike,
+since the STTC of an empty train is undefined). A surrogate pair whose
+STTC is unmeasurable (``nan``, both halves saturated) is kept in the
+returned array; ``surrogate_p_value`` excludes such values with a
+warning.
 
 **Parameters:**
 
@@ -145,7 +161,7 @@ non-empty.
 
 ### `sttc_significance`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/spike_functions/sttc_methods.py#L423)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/spike_functions/sttc_methods.py#L485)
 
 ```python
 sttc_significance(spk_times_1: np.ndarray, spk_times_2: np.ndarray, dt: float | int, start: float | int, stop: float | int, null: NullModel = 'circular_shift', alpha: float = 0.05, risk_eps: float = 0.05, max_reps: int = 10000, min_reps: int = 100, rng: int | np.random.Generator | None = None, chunk_reps: int = 128) -> SttcSignificanceResult
