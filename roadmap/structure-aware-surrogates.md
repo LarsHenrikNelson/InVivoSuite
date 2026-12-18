@@ -1,8 +1,8 @@
 # Structure-aware surrogate nulls (interval jitter, adaptive dither, joint-ISI dither, operational-time dither, pattern jitter, point-process GLM)
 
-Status: in flight (Phases 0-1 done)
+Status: in flight (Phases 0-2 done)
 Depends on: surrogate-module
-Next: Phase 2 (joint-ISI dithering)
+Next: Phase 3 (operational-time dithering)
 
 ## Motivation
 
@@ -74,20 +74,32 @@ without new statistics code.
       and uniform jitter reject >= 11/12. Both nulls also joined the shared
       parametrized STTC checks (centered null, synchrony, unit invariance,
       seeded reproducibility) in `tests/test_sttc_surrogates.py`.
-- [ ] **Phase 2 — joint-ISI dithering (`JointISINull`, name `joint_isi`).**
-      Build the joint histogram of successive ISI pairs `(ISI_i, ISI_i+1)`
-      (truncated, optionally sqrt-transformed per Gerstein 2004, smoothed
-      with a 2D Gaussian; elephant's `JointISI` is the implementation
-      reference for the recipe). A spike moved by delta keeps
-      `ISI_left + ISI_right` constant, so valid moves sample along the
-      constant-sum line weighted by the smoothed joint density. Serial ISI
-      correlations survive (unlike isi_shuffle and uniform dither).
-      Generation is sequential across spikes but vectorizes across rows
-      (even/odd alternation as in the reference implementation); a numba
-      kernel is fine (pure NumPy inside).
-      *Acceptance:* surrogate joint-ISI histograms match the observed
-      smoothed one; ISI serial autocorrelation preserved; fine-scale
-      synchrony destroyed; level/power sims as Phase 1.
+- [x] **Phase 2 — joint-ISI dithering (`JointISINull`, name `joint_isi`).**
+      Shipped in `surrogates/joint_isi.py`. Prep builds, per train, the
+      histogram of successive ISI pairs on a *log-ISI* grid spanning the
+      observed ISIs (optional sqrt of counts per Gerstein 2004), smoothed
+      with a 2D Gaussian (`sigma=0.15` natural-log units, bin = sigma / 2).
+      A numba kernel (`prange` over rows, one pre-drawn uniform per spike
+      and row) dithers even spikes then odd spikes (elephant's alternation):
+      each interior spike moves on its constant-sum line within
+      `+/- dither` (default `4 * dt` via `default_jitter_window`), sampled
+      in `x = log(a / b)` where the line density is exactly the grid
+      density; `cutoff=True` keeps every ISI >= the observed minimum; the
+      first/last spikes are dithered uniformly. Count and order exact,
+      infinite support; the STTC gets it via `null=` (one
+      `_FIXED_WIDTH_NULLS` entry). PPC still circular-shift only.
+      *Acceptance* (`tests/test_joint_isi_null.py`, 12 tests, ~12 s; plus
+      the shared parametrized checks in `tests/test_sttc_surrogates.py`):
+      on an AR(1) log-ISI train the smoothed surrogate joint-ISI histogram
+      is within TV 0.04 of the observed one (adaptive dither 0.35, ISI
+      shuffle 0.42); lag-1 log-ISI autocorrelation 0.84 vs observed 0.87
+      (adaptive dither 0.40, shuffle 0.00); bursty short-ISI fraction kept
+      within 0.02 (0.816 vs 0.817); invariants (order, window, `|disp| <=
+      dither`, dead time); level 0/60 on the Phase 1 bursty pair set (test:
+      30 pairs, <= 5); power 8/8 on planted +/- 1 ms synchrony and
+      p = 2/201 on identical trains; burst flagship 13-14/60 flagged with
+      CSM (seeds 4/7/8) vs adaptive dither 4/60 — see Notes; the test
+      asserts the cheaper mean-z form (< 2.5; `dither=inf` > 5).
 - [ ] **Phase 3 — time-rescaled (operational-time) dithering
       (`OperationalDitherNull`, name `operational_dither`).** Estimate the
       ISI density (KDEpy is already a dependency; the `_fit_iei` parametric
@@ -159,13 +171,31 @@ without new statistics code.
   `isi_dither`, renamed the same day) to avoid confusion with "ISI
   dithering", which in Gerstein / Louis et al. / elephant draws moves from
   a (joint) ISI distribution — the Phase 2/3 family, not this null.
+- Phase 2 design (settled 2026-12-18, after prototyping): elephant's
+  linear grid truncated at 100 ms dithers any spike whose ISI pair leaves
+  the grid uniformly — exactly a burst's edge spikes (one ~4 ms, one
+  ~500 ms ISI). Emulating that (grid zeroed beyond 100 ms) dropped the
+  bursty short-ISI fraction from 0.82 to 0.65, worse than uniform 20 ms
+  jitter (0.72): the Phase 1 edge-erosion failure again. The log-ISI grid
+  covers both scales with one resolution (0.816), makes `sigma` a
+  relative bandwidth and the null unit-free; the `x = log(a / b)`
+  parametrization makes the line density Jacobian-free and fine near both
+  neighbors. Burst flagship: both bounded dithers carry a similar residual
+  positive bias (fixed-reps mean z +1.6 adaptive, +1.8 joint-ISI, +1.4 at
+  `dither=0.01`) — with z this close to the two-sided ~2 threshold the
+  CSM counts (4 vs 13/60) amplify a small difference; it is a property of
+  one-sweep dithering on this flagship, not of the joint density.
+  `dither=inf` (elephant's "fast" mode) is unsafe on bursty trains (mean
+  z +7.9): an edge spike jumps to the `(short, long)` mode at the end of
+  the previous burst; documented on `JointISINull.dither`.
 - Open questions to settle at scheduling: (b) a canonical citation and precise definition for
   pattern jitter — the spike-centered-jitter critique literature and the
   NEUROSTR robustness methods are the closest references so far; (c) GLM bin
   size, penalty, history basis and covariate set.
 - The five methods are independent phases; each lands standalone with the
   suite green. Phases 1-3 share the ISI-machinery theme and are cheapest to
-  schedule together.
+  schedule together. Phase 3 can reuse the `joint_isi` prep pattern (per-train
+  constants in a NamedTuple, numba row kernel with pre-drawn uniforms).
 - `interval_jitter` with a width above the burst duration scatters bursts
   over their bin (at the STTC default width 4 * dt = 20 ms it flags the burst flagship 60/60): it
   conditions on binned rate, not on ISI structure. Use `adaptive_dither` (or
