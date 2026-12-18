@@ -24,7 +24,6 @@ started only when the maintainer asks.
 - ICA-based multichannel spike-component rejection.
 - Spike-train → LFP Wiener-filter decoupling (David 2010) as a `method=` backend.
 - kCSD3D / MoIKCSD ports if new probe geometries arrive.
-- Public docs/tutorial notebooks beyond `README.md` and the root example scripts.
 - `ndx-invivosuite-settings` extension if analysis settings must travel inside
   *published* NWB files (see `roadmap/nwb-support.md`).
 - Period-comb exclusion for the PPC circular-shift null: exclude the

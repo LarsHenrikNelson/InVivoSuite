@@ -50,6 +50,25 @@ original C code, plus one live defect in upstream Elephant itself.
       saturated coverage instead of building a degenerate null.
       *Acceptance:* same test run; the independent-trains snapshot case that
       previously returned exactly +1.0 at large dt now returns `nan`.
+- [x] **Phase 3 — robustness and edge cases (follow-up audit).**
+      `sequential_mc_test` now judges "fail_to_reject" on the tails'
+      persistent `CSMTail` state (tails certifying in different chunks used
+      to run to `max_reps` and come back "inconclusive") and reports the
+      deciding tail's interval at its stopping time. `sttc` validates its
+      inputs (sorted, finite, inside `[start, stop]`, `dt`) and raises
+      `ValueError`; the surrogate kernels call the unchecked `_sttc_core`.
+      `run_T` ignores tiles outside the window; empty trains return `nan`
+      (unmeasurable) instead of 0. Non-finite surrogates are excluded, with a
+      warning, from `surrogate_p_value` and the sequential test. The
+      circular-shift null no longer duplicates the identity shift at
+      `min_shift=0`; empty renewal surrogates are redrawn.
+      `cluster_spike_ids` uses the half-open window `[start, end)`;
+      `SExpDecay.fit` returns a `nan` fit on degenerate data;
+      `create_sttc_graph` keeps isolated nodes and skips `nan` weights;
+      iSTTC lag windows are clipped against edge rounding.
+      *Acceptance:* `uv run pytest -q tests/test_sttc_robustness.py
+      tests/test_sttc_surrogates.py tests/test_surrogates.py` (103 passed);
+      seeded surrogate baselines unchanged.
 
 ## Notes
 
@@ -84,5 +103,7 @@ original C code, plus one live defect in upstream Elephant itself.
   the removed Python port descended verbatim from Thierry Nieus'
   `sttc_new_v2.py` (github.com/thierrynieus/Spike-Time-Tiling-Coefficient-),
   which also inspired Elephant PR #438.
-- `sttc`/`run_T` assume sorted spike trains; the surrogate machinery sorts
-  explicitly and Kilosort-derived cluster times are sorted by construction.
+- `sttc` checks that trains are sorted (and finite, inside the window)
+  rather than sorting them itself; the surrogate machinery sorts explicitly
+  and Kilosort-derived cluster times are sorted by construction, so the
+  hot paths call the unchecked `_sttc_core`.
