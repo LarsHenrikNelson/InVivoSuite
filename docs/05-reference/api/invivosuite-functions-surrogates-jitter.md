@@ -78,6 +78,10 @@ ground between ``JitterNull`` (which destroys local ISI structure) and
 ``ISIShuffleNull`` (which destroys order and rate co-modulation). The
 null has no parameters.
 
+Spikes inside bursts move by less than half the within-burst ISI, so
+when the coincidence window (for the STTC ``dt``) exceeds that ISI the
+null keeps the coincidences and cannot detect synchrony at that scale.
+
 Guarantees: the displacement ranges never overlap (neither crosses the
 midpoint to a neighbor), so spike count and order are preserved
 exactly; displacements are zero-mean; and every surrogate ISI lies in

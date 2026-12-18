@@ -66,6 +66,16 @@ class JointISINull(NamedTuple):
     up to the smoothing, and rate structure slower than ``dither``.
     Destroyed: timing finer than the local ISI scale, including
     synchrony with other trains.
+    Like any burst-preserving null it keeps coincidences inside bursts:
+    when the coincidence window (for the STTC ``dt``) exceeds the
+    within-burst ISI, synchrony at that scale cannot be detected.
+
+    Known limitation: on sparse bursty trains (few chance coincidences) the
+    draws, which follow the smoothed population density rather than each
+    spike's own position, slightly bias the burst span and with it the
+    STTC tile coverage, and the null is anti-conservative there; prefer
+    ``AdaptiveDitherNull`` for such units (see
+    ``roadmap/structure-aware-surrogates.md``).
 
     The histogram is built on a log-ISI grid (see the module docstring for
     why this departs from elephant's linear, truncated grid), so ``sigma``

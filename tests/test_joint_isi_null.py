@@ -231,3 +231,34 @@ def test_burst_flagship():
 
     assert mean_z("joint_isi") < 2.5
     assert mean_z(JointISINull(dither=np.inf)) > 5.0
+
+
+# ------------------------------------------------- sparse-unit limitation
+
+
+def _sparse_bursty_pairs(n_pairs=20):
+    # ~0.2 bursts/s (~120 spikes per 100 s): almost no chance coincidences,
+    # so the STTC sits on its coverage floor -(T_A + T_B) / 2 and the null
+    # spread collapses to ~1e-4
+    rng = np.random.default_rng(7)
+    return [
+        (_bursty(rng, burst_rate=0.2), _bursty(rng, burst_rate=0.2))
+        for _ in range(n_pairs)
+    ]
+
+
+def test_adaptive_dither_level_on_sparse_bursty_trains():
+    # exactly zero-mean displacements keep the coverage unbiased (0/40)
+    assert _decisions(_sparse_bursty_pairs(), "adaptive_dither", seed=2) <= 4
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="known limitation (roadmap/structure-aware-surrogates.md, Phase "
+    "2b): drawing from the smoothed population density shifts the burst "
+    "span, hence the coverage T, by 1-2 null SDs on sparse bursty units; "
+    "measured 22/40 rejects. Remove this marker when the observed-anchored "
+    "variant fixes it.",
+)
+def test_joint_isi_level_on_sparse_bursty_trains():
+    assert _decisions(_sparse_bursty_pairs(), "joint_isi", seed=2) <= 4

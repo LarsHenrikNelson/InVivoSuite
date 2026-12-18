@@ -59,6 +59,16 @@ Preserved: spike count and order exactly, the joint ISI distribution
 up to the smoothing, and rate structure slower than ``dither``.
 Destroyed: timing finer than the local ISI scale, including
 synchrony with other trains.
+Like any burst-preserving null it keeps coincidences inside bursts:
+when the coincidence window (for the STTC ``dt``) exceeds the
+within-burst ISI, synchrony at that scale cannot be detected.
+
+Known limitation: on sparse bursty trains (few chance coincidences) the
+draws, which follow the smoothed population density rather than each
+spike's own position, slightly bias the burst span and with it the
+STTC tile coverage, and the null is anti-conservative there; prefer
+``AdaptiveDitherNull`` for such units (see
+``roadmap/structure-aware-surrogates.md``).
 
 The histogram is built on a log-ISI grid (see the module docstring for
 why this departs from elephant's linear, truncated grid), so ``sigma``
@@ -73,7 +83,7 @@ is a relative bandwidth: ``0.15`` smooths ISIs by about 15 %.
 
 ### `JointISIPrep`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/joint_isi.py#L98)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/joint_isi.py#L108)
 
 Per-train constants of the joint-ISI dither (built by ``joint_isi_prep``).
 
@@ -90,7 +100,7 @@ Per-train constants of the joint-ISI dither (built by ``joint_isi_prep``).
 
 ### `joint_isi_prep`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/joint_isi.py#L120)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/joint_isi.py#L130)
 
 ```python
 joint_isi_prep(times: np.ndarray, dither: float, sigma: float, use_sqrt: bool, cutoff: bool) -> JointISIPrep
