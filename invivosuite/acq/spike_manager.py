@@ -70,11 +70,14 @@ class SpkManager(AcqManager):
         if end == 0:
             end = self.end - self.start
         self.callback(f"Extracting {cluster_id} from {start}-{end}")
-        indices = np.arange(self.spike_clusters.size)
-        truthiness = (self.spike_times > start) & (self.spike_times < end) * (
-            self.spike_clusters == cluster_id
+        # Half-open window [start, end): a spike exactly at ``start`` (e.g.
+        # sample 0) belongs to the window.
+        mask = (
+            (self.spike_times >= start)
+            & (self.spike_times < end)
+            & (self.spike_clusters == cluster_id)
         )
-        return indices[truthiness]
+        return np.flatnonzero(mask)
 
     def get_cluster_templates(self, cluster_id: int) -> np.ndarray:
         cid = np.where(self.spike_clusters == cluster_id)[0]
@@ -1337,7 +1340,8 @@ class SpkManager(AcqManager):
         The STTC is only interpretable while the tiles of both trains cover
         a modest fraction of the analysis window; with a large ``dt`` (or
         very dense units) the coverage saturates and the coefficient becomes
-        ``nan`` (unmeasurable) instead of a spuriously perfect value.
+        ``nan`` (unmeasurable) instead of a spuriously perfect value. Pairs
+        involving a unit without spikes in the window are ``nan`` as well.
 
         Args:
             dt (float, optional): Coincidence window in ``output_type``

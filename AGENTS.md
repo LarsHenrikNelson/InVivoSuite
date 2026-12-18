@@ -171,10 +171,18 @@ It intentionally avoids `neo`/`quantities` unit arrays — everything is plain N
   `A*sin(phase)`, so its analytic phase is `phase - pi/2` — align conventions
   when asserting phase recovery (see `tests/test_csd_wiring.py`).
 - The STTC (`sttc` in `functions/spike_functions/sttc_methods.py`) is the
-  single (numba) implementation: it assumes sorted spike trains, returns
-  `nan` when tile coverage saturates the window (T = 1 makes the index 0/0),
-  and its attainable minimum is `-(T_A + T_B) / 2`, never -1 (lineage and
-  derivations: `roadmap/sttc-cleanup.md`).
+  single (numba) implementation: it raises `ValueError` for unsorted,
+  non-finite or out-of-window trains (the parallel surrogate kernels call
+  the unchecked `_sttc_core`), returns `nan` - meaning "unmeasurable" -
+  for an empty train or when tile coverage saturates the window (T = 1
+  makes the index 0/0), and its attainable minimum is `-(T_A + T_B) / 2`,
+  never -1 (lineage and derivations: `roadmap/sttc-cleanup.md`).
+  `create_sttc_graph` adds no edge for a `nan` pair.
+- `sequential_mc_test` must judge "fail_to_reject" on the tails' persistent
+  `state` (a `CSMTail` reports its decision only in the chunk where it
+  fires), reports the deciding tail's interval at its stopping time, and
+  excludes non-finite surrogates from the test (as does
+  `surrogate_p_value`, with a warning).
 - The surrogate-null machinery lives in `functions/surrogates.py` and is
   statistic-agnostic; `sttc_methods` and the PPC null are thin consumers.
   Seeded surrogate draws are pinned bit-identical to the pre-extraction API

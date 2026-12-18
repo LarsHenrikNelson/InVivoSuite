@@ -54,8 +54,13 @@ def test_seeded_outputs_bit_identical_to_pre_refactor_api():
     assert sig.tail == str(data["sig_sync_tail"])
     assert sig.reps == int(data["sig_sync_reps"])
     assert sig.p_value == float(data["sig_sync_p_value"])
+    # The reported interval changed by design (2026-12): it is now the
+    # deciding tail's interval at its stopping time rather than one
+    # recomputed over every draw, so it is checked semantically while the
+    # draws, decision and p-value above stay pinned bit-identical.
+    assert sig.decision == "reject"
     assert sig.ci_low == float(data["sig_sync_ci_low"])
-    assert sig.ci_high == float(data["sig_sync_ci_high"])
+    assert sig.ci_high < 0.025
     sig2 = sttc_methods.sttc_significance(
         t1, t2, dt=DT, start=START, stop=STOP, null="poisson",
         max_reps=128, min_reps=16, chunk_reps=32, rng=202,
@@ -65,8 +70,10 @@ def test_seeded_outputs_bit_identical_to_pre_refactor_api():
     assert sig2.tail == str(data["sig_null_tail"])
     assert sig2.reps == int(data["sig_null_reps"])
     assert sig2.p_value == float(data["sig_null_p_value"])
-    assert sig2.ci_low == float(data["sig_null_ci_low"])
-    assert sig2.ci_high == float(data["sig_null_ci_high"])
+    # The old pinned interval (ci_low 0.0235) contradicted this certified
+    # "fail_to_reject"; the decision-time interval lies above alpha / 2.
+    assert sig2.decision == "fail_to_reject"
+    assert sig2.ci_low > 0.025
 
 
 def test_support_and_p_value_match_pre_refactor_values():

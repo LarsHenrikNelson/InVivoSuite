@@ -54,6 +54,9 @@ __all__ = [
 #: of surrogate draws/evaluations; consumers size their chunks with it.
 TARGET_BYTES = 2**26
 
+#: Rounds of redrawing empty renewal-null surrogate trains before giving up.
+_MAX_EMPTY_REDRAWS = 1000
+
 
 def as_generator(rng: int | np.random.Generator | None) -> np.random.Generator:
     """Normalize an ``rng`` argument to a ``numpy.random.Generator``.
@@ -89,7 +92,8 @@ class PoissonNull(NamedTuple):
     ``1 / rate``. A ``None`` refractory auto-fits the dead time as the
     minimum observed IEI of that train (the exact location MLE of the
     shifted exponential); an explicit value keeps the mean IEI at
-    ``1 / rate``.
+    ``1 / rate``. Surrogate trains with no spike inside the window are
+    redrawn, i.e. the null is conditioned on at least one spike.
 
     Attributes:
         refractory_1 (float | None): Dead time of train 1; ``None`` auto-fits
@@ -346,6 +350,13 @@ def null_prep(
         hi = span - lo
         lo_i = int(np.ceil(lo))
         hi_i = int(np.floor(hi))
+        # Shifts are taken modulo span: on an integer-length window the
+        # shifts k and k + span give the same train, which happens when the
+        # range covers more than span integers (min_shift = 0 includes both
+        # 0 and span). Keep one representative so draws stay uniform over
+        # distinct realizations and the support count is exact.
+        if was_int and float(span).is_integer() and hi_i - lo_i + 1 > span:
+            hi_i = lo_i + int(span) - 1
         if was_int and lo_i > hi_i:
             raise ValueError(
                 "The min_shift range contains no integer shift for "
@@ -401,16 +412,34 @@ def _renewal_chunk(rows, n_est, params, start, stop, rng):
         spike times and the number of spikes inside ``[start, stop)`` per row.
     """
     loc, scale = params
-    for _ in range(60):
-        mat = np.cumsum(rng.exponential(scale, (rows, n_est)), axis=1)
+
+    def _draw(n_rows, n_cols):
+        mat = np.cumsum(rng.exponential(scale, (n_rows, n_cols)), axis=1)
         if loc > 0.0:
-            mat += loc * np.arange(1, n_est + 1)
+            mat += loc * np.arange(1, n_cols + 1)
         mat += start
-        counts = (mat < stop).sum(axis=1)
-        if counts.min() == 0:
-            raise ValueError(
-                "Some surrogate trains contain no spikes; the firing rate is "
-                "too low for the analysis window."
+        return mat, (mat < stop).sum(axis=1)
+
+    for _ in range(60):
+        mat, counts = _draw(rows, n_est)
+        # A surrogate train with no spikes has an undefined statistic (the
+        # observed trains are non-empty by requirement), so empty rows are
+        # redrawn: the null is conditioned on at least one spike. With the
+        # observed rate the expected count is >= 1, so the chance of an
+        # empty row is at most about exp(-1) and this converges quickly.
+        # Rows are only redrawn when empty ones occur, which leaves the
+        # random stream of all previously valid draws unchanged.
+        for _ in range(_MAX_EMPTY_REDRAWS):
+            empty = counts == 0
+            if not empty.any():
+                break
+            sub, sub_counts = _draw(int(empty.sum()), n_est)
+            mat[empty] = sub
+            counts[empty] = sub_counts
+        else:
+            raise RuntimeError(
+                "Could not draw non-empty surrogate trains; the firing rate "
+                "is too low for the analysis window."
             )
         if counts.max() < n_est:
             return mat, counts
@@ -565,18 +594,36 @@ def surrogate_p_value(observed: float, dist: np.ndarray) -> float:
     as ``(1 + count) / (reps + 1)``, so the p-value is never zero and the
     smallest attainable value is ``2 / (reps + 1)``.
 
+    Non-finite surrogates (an unmeasurable statistic, e.g. a saturated STTC)
+    belong to neither tail; counting them in ``reps`` would shrink both
+    tails and make the test anti-conservative. They are dropped with a
+    warning, so the null is conditioned on the statistic being defined.
+
     Args:
         observed (float): Observed statistic value.
         dist (np.ndarray): Null distribution of the statistic from surrogates.
 
     Returns:
         float: Two-sided p-value in ``(0, 1]``.
+
+    Warns:
+        UserWarning: If ``dist`` contains non-finite values.
     """
     dist = np.asarray(dist, dtype=np.float64).ravel()
     if not np.isfinite(observed):
         raise ValueError("observed must be finite.")
+    finite = np.isfinite(dist)
+    if not finite.all():
+        n_bad = int(dist.size - np.count_nonzero(finite))
+        warnings.warn(
+            f"{n_bad} of {dist.size} surrogate values are non-finite "
+            "(unmeasurable) and were excluded from the p-value.",
+            UserWarning,
+            stacklevel=2,
+        )
+        dist = dist[finite]
     if dist.size == 0:
-        raise ValueError("dist must contain at least one surrogate value.")
+        raise ValueError("dist must contain at least one finite surrogate value.")
     right = (np.count_nonzero(dist >= observed) + 1) / (dist.size + 1)
     left = (np.count_nonzero(dist <= observed) + 1) / (dist.size + 1)
     return float(min(1.0, 2.0 * min(left, right)))
@@ -650,6 +697,8 @@ def csm_interval(n: int, s: int, eps: float) -> tuple[float, float]:
     """
     n = int(n)
     s = int(s)
+    if n <= 0:  # no information: the interval is the whole unit interval
+        return 0.0, 1.0
     log_target = math.log(eps) - math.log(n + 1.0)
 
     if s == 0:
@@ -691,7 +740,10 @@ class SignificanceResult(NamedTuple):
             (Phipson & Smyth 2010) computed from the drawn surrogates.
         ci_low (float): Lower end of the confidence interval for the
             exceedance probability of the smaller tail (the quantity the
-            decision is based on).
+            decision is based on). For a certified decision it is the
+            deciding tail's interval at its stopping time, so it lies
+            entirely below ("reject") or above ("fail_to_reject")
+            ``alpha / 2``; for "inconclusive" it uses all drawn surrogates.
         ci_high (float): Upper end of that interval.
         decision (Literal["reject", "fail_to_reject", "inconclusive"]):
             "reject" = significant at ``alpha``; "fail_to_reject" = both tails
@@ -749,8 +801,13 @@ def sequential_mc_test(
     bound). Under a true null the unconditional false-"reject" rate is
     approximately ``alpha``.
 
+    Non-finite surrogate values (an unmeasurable statistic) are kept in
+    ``surrogates`` and counted in ``reps`` but excluded from the exceedance
+    streams, the p-value and the interval, i.e. the test is conditional on
+    the statistic being defined.
+
     Args:
-        observed (float): Observed statistic value.
+        observed (float): Observed statistic value (must be finite).
         draw (callable): ``draw(rows) -> np.ndarray`` returning ``rows`` new
             surrogate statistic values; it must consume its random source in a
             reproducible order for seeded reproducibility.
@@ -784,6 +841,11 @@ def sequential_mc_test(
         raise ValueError("min_reps must satisfy 1 <= min_reps <= max_reps.")
     if chunk_reps < 1:
         raise ValueError("chunk_reps must be at least 1.")
+    if not np.isfinite(observed):
+        raise ValueError(
+            "observed must be finite; the statistic is unmeasurable for this "
+            "input, so no significance decision exists."
+        )
     alpha_tail = alpha / 2.0
     eps_tail = risk_eps / 2.0
     tail_right = CSMTail(alpha_tail, eps_tail, min_reps)
@@ -793,11 +855,16 @@ def sequential_mc_test(
     decision = "inconclusive"
     tail = "none"
     while n_drawn < max_reps:
-        chunk = draw(min(chunk_reps, max_reps - n_drawn))
+        chunk = np.asarray(
+            draw(min(chunk_reps, max_reps - n_drawn)), dtype=np.float64
+        ).ravel()
         chunks.append(chunk)
         n_drawn += chunk.size
-        d_right = tail_right.update(chunk >= observed)
-        d_left = tail_left.update(chunk <= observed)
+        # Unmeasurable (nan) surrogates are excluded from the exceedance
+        # stream: the null is conditioned on the statistic being defined.
+        valid = chunk[np.isfinite(chunk)]
+        d_right = tail_right.update(valid >= observed)
+        d_left = tail_left.update(valid <= observed)
         if d_right == "reject" or d_left == "reject":
             decision = "reject"
             if d_right == "reject" and (
@@ -809,17 +876,48 @@ def sequential_mc_test(
             else:
                 tail = "left"
             break
-        if d_right == "not_reject" and d_left == "not_reject":
+        # Each tail reports its decision only in the chunk where it fires,
+        # so "fail_to_reject" must be judged on the persistent states: the
+        # two tails routinely certify in different chunks.
+        if tail_right.state == "not_reject" and tail_left.state == "not_reject":
             decision = "fail_to_reject"
             break
     surrogates = (
         np.concatenate(chunks) if chunks else np.empty(0, dtype=np.float64)
     )
-    p_value = surrogate_p_value(observed, surrogates)
-    s_min = min(
-        int((surrogates >= observed).sum()), int((surrogates <= observed).sum())
-    )
-    ci_low, ci_high = csm_interval(n_drawn, s_min, eps_tail)
+    finite = surrogates[np.isfinite(surrogates)]
+    if finite.size == 0:
+        raise ValueError(
+            "Every surrogate was unmeasurable (non-finite); the null "
+            "distribution is empty."
+        )
+    if finite.size < surrogates.size:
+        warnings.warn(
+            f"{surrogates.size - finite.size} of {surrogates.size} surrogate "
+            "values are non-finite (unmeasurable) and were excluded from the "
+            "test.",
+            UserWarning,
+            stacklevel=2,
+        )
+    p_value = surrogate_p_value(observed, finite)
+    # Report the interval that certified the decision: the deciding tail's
+    # confidence-sequence member at its stopping time, which excludes
+    # alpha / 2 by construction. Recomputing it over all draws (including
+    # those after the stop within the last chunk, or from a tail that
+    # stopped earlier) can contradict the certified decision.
+    if decision == "reject":
+        decider = tail_right if tail == "right" else tail_left
+        ci_low, ci_high = csm_interval(decider.tau_n, decider.tau_s, eps_tail)
+    elif decision == "fail_to_reject":
+        decider = min(
+            (tail_right, tail_left), key=lambda t: t.tau_s / t.tau_n
+        )
+        ci_low, ci_high = csm_interval(decider.tau_n, decider.tau_s, eps_tail)
+    else:
+        s_min = min(
+            int((finite >= observed).sum()), int((finite <= observed).sum())
+        )
+        ci_low, ci_high = csm_interval(finite.size, s_min, eps_tail)
     return SignificanceResult(
         float(p_value),
         float(ci_low),

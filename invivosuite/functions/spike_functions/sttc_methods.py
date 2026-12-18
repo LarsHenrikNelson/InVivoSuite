@@ -41,7 +41,7 @@ __all__ = [
 ]
 
 
-@njit()
+@njit(cache=True)
 def run_P(
     spk_times_1: np.ndarray, spk_times_2: np.ndarray, dt: Union[int, float]
 ) -> tuple[int, int]:
@@ -69,7 +69,7 @@ def run_P(
     return Nab, k
 
 
-@njit()
+@njit(cache=True)
 def run_T(
     spk_train: np.ndarray,
     dt: Union[float, int],
@@ -84,86 +84,57 @@ def run_T(
     tiles are counted once and tiles hanging past the window edges are
     clipped, so the result never exceeds ``stop - start`` (the original C
     port applied only one edge clamp for single-spike trains and could
-    return more than the window length). ``spk_train`` must be sorted
-    ascending, as every caller in this package guarantees.
+    return more than the window length). Tiles lying entirely outside the
+    window contribute nothing, so the result is never negative.
+    ``spk_train`` must be sorted ascending, as every caller in this package
+    guarantees.
     """
-    if spk_train.size == 0:
-        return 0.0
+    width = float(dt)
+    lo = float(start)
+    hi = float(stop)
     total = 0.0
-    chain_start = spk_train[0] - dt
-    if chain_start < start:
-        chain_start = start
-    chain_end = spk_train[0] + dt
-    if chain_end > stop:
-        chain_end = stop
-    for i in range(1, spk_train.size):
-        tile_start = spk_train[i] - dt
-        if tile_start < start:
-            tile_start = start
-        tile_end = spk_train[i] + dt
-        if tile_end > stop:
-            tile_end = stop
-        if tile_start > chain_end:
+    have_chain = False
+    chain_start = 0.0
+    chain_end = 0.0
+    for i in range(spk_train.size):
+        tile_start = spk_train[i] - width
+        tile_end = spk_train[i] + width
+        if tile_end < lo or tile_start > hi:
+            continue
+        if tile_start < lo:
+            tile_start = lo
+        if tile_end > hi:
+            tile_end = hi
+        if not have_chain:
+            chain_start = tile_start
+            chain_end = tile_end
+            have_chain = True
+        elif tile_start > chain_end:
             total += chain_end - chain_start
             chain_start = tile_start
             chain_end = tile_end
         elif tile_end > chain_end:
             chain_end = tile_end
-    total += chain_end - chain_start
+    if have_chain:
+        total += chain_end - chain_start
     return total
 
 
-@njit()
-def sttc(
+@njit(cache=True)
+def _sttc_core(
     spk_times_1: np.ndarray,
     spk_times_2: np.ndarray,
     dt: float | int,
     start: float | int,
     stop: float | int,
-) -> tuple[float | int, int, int, int, int]:
-    """Numba-accelerated spike time tiling coefficient (Cutts & Eglen 2014).
+) -> tuple[float, int, int, int, int]:
+    """Unchecked STTC kernel; see ``sttc`` for the definition and policies.
 
-    About 50x faster than the Elephant implementation, which matters when
-    thousands of unit pairs are compared. Both spike trains must be sorted
-    ascending and lie inside ``[start, stop]``.
-
-    The index is
-    ``0.5 * (PA - TB) / (1 - PA * TB) + 0.5 * (PB - TA) / (1 - PB * TA)``
-    where PA is the proportion of spikes in train 1 within ``dt`` of ANY
-    spike in train 2 (each spike counted at most once, as in the original C
-    code) and TA the proportion of the window covered by train 1's ``dt``
-    tiles (exact union, see ``run_T``).
-
-    Saturation policy: when a train's tiles cover the whole window (T = 1),
-    the partner's P is forced to 1 and the affected half of the index is
-    0/0; that half is dropped and the informative half returned alone. When
-    both halves saturate, the coefficient is unmeasurable and ``nan`` is
-    returned - except for identical trains, which return the limiting value
-    1. Keep ``dt`` small enough that both trains tile well under half of
-    the window; near saturation the index amplifies sampling noise.
-
-    Args:
-        spk_times_1 (np.ndarray): Sorted spike times of train 1.
-        spk_times_2 (np.ndarray): Sorted spike times of train 2.
-        dt (int, float): Largest time difference at which two spikes can be
-            considered to co-occur.
-        start (int, float): Start of the time span to assess.
-        stop (int, float): End of the time span to assess, usually the
-            length of the recording.
-
-    Returns:
-        float: Spike time tiling coefficient (``nan`` if unmeasurable).
-        int: Number of spikes in spk_times_1 within dt of spikes in
-            spk_times_2.
-        int: Number of spikes in spk_times_1 that occur before their matched
-            spike in spk_times_2.
-        int: Number of spikes in spk_times_2 within dt of spikes in
-            spk_times_1.
-        int: Number of spikes in spk_times_2 that occur before their matched
-            spike in spk_times_1.
+    Used directly by the parallel surrogate kernels, whose rows are valid
+    by construction; everything else goes through the validating ``sttc``.
     """
     if spk_times_1.size == 0 or spk_times_2.size == 0:
-        return 0.0, 0, 0, 0, 0
+        return np.nan, 0, 0, 0, 0
     dt = float(dt)
     t = stop - start
     tA = run_T(spk_times_1, dt, start, stop)
@@ -198,11 +169,98 @@ def sttc(
     return index, pA_a, kA, pB_b, kB
 
 
+@njit(cache=True)
+def _check_train(spk_times: np.ndarray, start: float, stop: float) -> bool:
+    """True if the train is finite, sorted ascending and inside the window."""
+    for i in range(spk_times.size):
+        x = spk_times[i]
+        if not (x >= start and x <= stop):  # also rejects nan
+            return False
+        if i > 0 and x < spk_times[i - 1]:
+            return False
+    return True
+
+
+@njit(cache=True)
+def sttc(
+    spk_times_1: np.ndarray,
+    spk_times_2: np.ndarray,
+    dt: float | int,
+    start: float | int,
+    stop: float | int,
+) -> tuple[float, int, int, int, int]:
+    """Numba-accelerated spike time tiling coefficient (Cutts & Eglen 2014).
+
+    About 50x faster than the Elephant implementation, which matters when
+    thousands of unit pairs are compared. Both spike trains must be sorted
+    ascending and lie inside ``[start, stop]``; this is checked (O(n)) and a
+    ``ValueError`` is raised otherwise, because either violation silently
+    corrupts the tile coverage and the coincidence counts.
+
+    The index is
+    ``0.5 * (PA - TB) / (1 - PA * TB) + 0.5 * (PB - TA) / (1 - PB * TA)``
+    where PA is the proportion of spikes in train 1 within ``dt`` of ANY
+    spike in train 2 (each spike counted at most once, as in the original C
+    code) and TA the proportion of the window covered by train 1's ``dt``
+    tiles (exact union, see ``run_T``).
+
+    Saturation policy: when a train's tiles cover the whole window (T = 1),
+    the partner's P is forced to 1 and the affected half of the index is
+    0/0; that half is dropped and the informative half returned alone. When
+    both halves saturate, the coefficient is unmeasurable and ``nan`` is
+    returned - except for identical trains, which return the limiting value
+    1. Keep ``dt`` small enough that both trains tile well under half of
+    the window; near saturation the index amplifies sampling noise.
+
+    Empty trains: the coefficient is undefined (P has no spikes to average
+    over), so ``nan`` is returned with zero coincidence counts. ``nan``
+    therefore always means "unmeasurable", never "uncorrelated".
+
+    Args:
+        spk_times_1 (np.ndarray): Sorted spike times of train 1.
+        spk_times_2 (np.ndarray): Sorted spike times of train 2.
+        dt (int, float): Largest time difference at which two spikes can be
+            considered to co-occur.
+        start (int, float): Start of the time span to assess.
+        stop (int, float): End of the time span to assess, usually the
+            length of the recording.
+
+    Returns:
+        float: Spike time tiling coefficient (``nan`` if unmeasurable).
+        int: Number of spikes in spk_times_1 within dt of spikes in
+            spk_times_2.
+        int: Number of spikes in spk_times_1 that occur before their matched
+            spike in spk_times_2.
+        int: Number of spikes in spk_times_2 within dt of spikes in
+            spk_times_1.
+        int: Number of spikes in spk_times_2 that occur before their matched
+            spike in spk_times_1.
+
+    Raises:
+        ValueError: If ``dt`` is not positive, ``stop <= start``, or a train
+            is unsorted, non-finite or outside ``[start, stop]``.
+    """
+    if not dt > 0:
+        raise ValueError("dt must be positive.")
+    if not stop > start:
+        raise ValueError("stop must be larger than start.")
+    lo = float(start)
+    hi = float(stop)
+    if not _check_train(spk_times_1, lo, hi) or not _check_train(
+        spk_times_2, lo, hi
+    ):
+        raise ValueError(
+            "Spike trains must be finite, sorted ascending and lie within "
+            "[start, stop]."
+        )
+    return _sttc_core(spk_times_1, spk_times_2, dt, start, stop)
+
+
 @njit(cache=True, parallel=True)
 def _sttc_rows_kernel(mat1, mat2, dt, start, stop, out):
     """STTC for every row pair of two equally shaped (reps, n) matrices."""
     for r in prange(mat1.shape[0]):
-        index, _, _, _, _ = sttc(mat1[r], mat2[r], dt, start, stop)
+        index, _, _, _, _ = _sttc_core(mat1[r], mat2[r], dt, start, stop)
         out[r] = index
 
 
@@ -210,7 +268,7 @@ def _sttc_rows_kernel(mat1, mat2, dt, start, stop, out):
 def _sttc_shift_kernel(spk_times_1, mat2, dt, start, stop, out):
     """STTC between a fixed 1d train and every row of a (reps, n) matrix."""
     for r in prange(mat2.shape[0]):
-        index, _, _, _, _ = sttc(spk_times_1, mat2[r], dt, start, stop)
+        index, _, _, _, _ = _sttc_core(spk_times_1, mat2[r], dt, start, stop)
         out[r] = index
 
 
@@ -218,7 +276,7 @@ def _sttc_shift_kernel(spk_times_1, mat2, dt, start, stop, out):
 def _sttc_ragged_kernel(mat1, counts1, mat2, counts2, dt, start, stop, out):
     """STTC between the variable-length rows of two (reps, n) cumsum matrices."""
     for r in prange(mat1.shape[0]):
-        index, _, _, _, _ = sttc(
+        index, _, _, _, _ = _sttc_core(
             mat1[r, : counts1[r]], mat2[r, : counts2[r]], dt, start, stop
         )
         out[r] = index
@@ -374,9 +432,13 @@ def sttc_surrogate_dist(
     windows) must be given in one consistent unit - samples, seconds or
     milliseconds, anything works as long as it is the same for every argument.
     Surrogates are generated in vectorized chunks and evaluated with the numba
-    STTC in parallel over reps. Both trains must contain spikes, lie inside
-    ``[start, stop]`` and have a rate high enough that surrogate trains are
-    non-empty.
+    STTC in parallel over reps. Both trains must contain spikes and lie
+    inside ``[start, stop]``. Renewal ("poisson") surrogate trains that come
+    out empty are redrawn (the null is conditioned on at least one spike,
+    since the STTC of an empty train is undefined). A surrogate pair whose
+    STTC is unmeasurable (``nan``, both halves saturated) is kept in the
+    returned array; ``surrogate_p_value`` excludes such values with a
+    warning.
 
     Args:
         spk_times_1 (np.ndarray): Spike times of train 1 within ``[start, stop]``.

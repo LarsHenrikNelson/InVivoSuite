@@ -590,11 +590,13 @@ def test_sttc_significance_rejects_synchrony():
 def test_sttc_significance_null_pair_not_rejected():
     t1, t2 = _two_trains()
     res = sttc_significance(t1, t2, dt=DT, start=START, stop=STOP, rng=202)
-    assert res.decision in ("fail_to_reject", "inconclusive")
-    assert res.reps <= 10_000
-    if res.decision == "fail_to_reject":
-        assert res.p_value > 0.05
-        assert res.ci_low >= 0.025 - 1e-12
+    # an independent pair is certified quickly; accepting "inconclusive"
+    # here once hid the bug that blocked "fail_to_reject" whenever the two
+    # tails certified in different chunks
+    assert res.decision == "fail_to_reject"
+    assert res.reps < 10_000
+    assert res.p_value > 0.05
+    assert res.ci_low > 0.025
     assert res.tail == "none"
 
 
