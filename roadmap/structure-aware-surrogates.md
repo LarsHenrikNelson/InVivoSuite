@@ -34,7 +34,7 @@ without new statistics code.
 ## Phases
 
 - [ ] **Phase 0 — extension conventions.** Write the recipe for adding a null
-      into the `functions/surrogates.py` docstrings: config NamedTuple with
+      into the `functions/surrogates/` docstrings: config NamedTuple with
       `None`-fallback attributes → `_NULL_MODELS` entry (name string + class)
       → `null_prep` branch returning per-null `params` → chunk builder
       vectorized across rows → `support_from_prep` rule (all five new nulls

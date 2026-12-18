@@ -82,12 +82,15 @@ It intentionally avoids `neo`/`quantities` unit arrays — everything is plain N
     `simulation/` (Izhikevich; synthetic laminar data), `filter_functions.py`,
     `signal_functions.py`, `circular_stats.py`. Subpackages re-export selected names
     in their `__init__.py`.
-  - `surrogates.py` — statistic-agnostic spike-train surrogate machinery: the null
-    configs (`PoissonNull`/`ISIShuffleNull`/`CircularShiftNull`/`JitterNull`), batched
-    train generation (`SurrogateStream`), support counting, add-one MC p-values and
-    the CSM sequential test (`sequential_mc_test`). Consumers plug in their own
-    statistic: `spike_functions.sttc_methods` (STTC) and the PPC circular-shift null
-    in `spike_lfp_functions.spike_phase`.
+  - `surrogates/` — statistic-agnostic spike-train surrogate machinery (package;
+    `__init__` re-exports every public name and documents the recipe for adding
+    a null). `core.py`: null registry/dispatch (`null_prep`, batched generation
+    via `SurrogateStream`, support counting) and the renewal/ISI-shuffle/
+    circular-shift nulls; `jitter.py`: the jitter family (spike-preserving
+    displacement nulls); `significance.py`: add-one MC p-values and the CSM
+    sequential test (`sequential_mc_test`). Consumers plug in their own
+    statistic: `spike_functions.sttc_methods` (STTC) and the PPC circular-shift
+    null in `spike_lfp_functions.spike_phase`.
 - `invivosuite/csd/` — kCSD current-source-density (ported from Elephant's
   `current_source_density_src`, BSD-3, by Chintaluri & Czerwinski; vectorized,
   plain NumPy, no `quantities`). `KCSD2D` is the primary entry point; `KCSD1D`
@@ -208,7 +211,7 @@ It intentionally avoids `neo`/`quantities` unit arrays — everything is plain N
   fires), reports the deciding tail's interval at its stopping time, and
   excludes non-finite surrogates from the test (as does
   `surrogate_p_value`, with a warning).
-- The surrogate-null machinery lives in `functions/surrogates.py` and is
+- The surrogate-null machinery lives in `functions/surrogates/` and is
   statistic-agnostic; `sttc_methods` and the PPC null are thin consumers.
   Seeded surrogate draws are pinned bit-identical to the pre-extraction API
   by `tests/data/sttc_surrogate_baselines.npz` — do not reorder rng calls in
