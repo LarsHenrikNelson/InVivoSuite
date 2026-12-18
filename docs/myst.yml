@@ -1,0 +1,47 @@
+version: 1
+project:
+  title: InVivoSuite
+  description: >-
+    In-vivo electrophysiology analysis: spikes (Kilosort) and LFPs from
+    multisite silicon probes, stored as HDF5.
+  authors:
+    - name: Lars Henrik Nelson
+      email: larshnelson@protonmail.com
+  github: https://github.com/LarsHenrikNelson/InVivoSuite
+  numbering:
+    headings: true
+  toc:
+    - file: index.md
+    - title: Start
+      children:
+        - file: 01-start/installation.md
+        - file: 01-start/quickstart-functions.md
+        - file: 01-start/quickstart-managers.md
+    - title: Principles
+      children:
+        - file: 02-principles/01-filtering.md
+        - file: 02-principles/02-spike-removal.md
+        - file: 02-principles/03-laminar-csd.md
+    - title: Worked examples
+      children:
+        - file: 03-worked-examples/recording-tour.md
+        - file: 03-worked-examples/spike-data-tour.md
+    - title: How-to
+      children:
+        - file: 04-howto/set-filters.md
+        - file: 04-howto/state-backends.md
+        - file: 04-howto/nwb-export.md
+        - file: 04-howto/pl2-conversion.md
+    - title: Reference
+      children:
+        - file: 05-reference/index.md
+        - file: 05-reference/api/index.md
+        - pattern: "05-reference/api/*.md"
+    - title: Explanations
+      children:
+        - file: 06-explanations/design.md
+        - file: 06-explanations/conventions.md
+    - file: 07-changelog.md
+site:
+  title: InVivoSuite
+  template: book-theme

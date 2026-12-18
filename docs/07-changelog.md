@@ -1,0 +1,33 @@
+# Changelog
+
+User-visible highlights per release. Task-level history and acceptance
+criteria live in `ROADMAP.md` and `roadmap/`.
+
+## Unreleased (main)
+
+- **Documentation site** (this book): MyST/Jupyter Book 2 with executed
+  principles chapters, worked examples, and an API reference generated
+  from docstrings by `tools/gen_reference.py` (committed output; PR diffs
+  show API-doc changes).
+- **Example-data pipeline**: `invivosuite.examples` (pooch-based fetch of
+  the pinned release assets), `tools/trim_recording.py` for reproducible
+  window trims with provenance.
+
+## 2026.05.05
+
+- **NWB export** (`export_nwb`, optional `invivosuite[nwb]`): wideband →
+  `ElectricalSeries`, every analog-input channel → `TimeSeries`, streamed
+  block-by-block; `add_kilosort_units` appends Kilosort output as a
+  `Units` table for the sort-after-export workflow.
+- **Spike-free CSD pipeline** on `SpkLFPManager`: `remove_spikes_wideband()`
+  → `get_clean_lfp()` → `csd()` → `csd_spike_phase()`.
+- **Vectorized kCSD port** (`invivosuite.csd`, from Elephant):
+  `KCSD1D`/`KCSD2D`, precomputed estimation operator (single matmul),
+  optional segment-based cross-validation.
+- **Multichannel spike removal** (`spike_lfp_functions.spike_removal`):
+  per-spike LSQ-scaled template subtraction + scipy/PCHIP/spatial gap
+  repair.
+- **Surrogate-null machinery** (`functions.surrogates`): statistic-agnostic
+  nulls (Poisson / ISI-shuffle / circular-shift / jitter), batched
+  generation, add-one Monte-Carlo p-values, CSM sequential test; consumed
+  by STTC and the PPC circular-shift null.

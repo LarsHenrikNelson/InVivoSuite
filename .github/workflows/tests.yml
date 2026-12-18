@@ -22,6 +22,11 @@ jobs:
       - name: Lint
         run: uv run ruff check .
       - name: Type check
+        # The baseline (ty-baseline.json) was generated on Windows: the package
+        # has platform-dependent code paths (PL2/pypl2 loading, win32 branches)
+        # that type differently on ubuntu, so only the Windows leg enforces the
+        # baseline. See AGENTS.md (Testing) for the baseline protocol.
+        if: runner.os == 'Windows'
         run: uv run ty check
       - name: Tests
         run: uv run pytest -q

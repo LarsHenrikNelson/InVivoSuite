@@ -1,7 +1,8 @@
 # Acq store decoupling (format-agnostic backend seam)
 
-Status: in flight
+Status: done
 Depends on: none
+Next: — (follow-on format work lives in `nwb-support.md`)
 
 ## Motivation
 

@@ -3,6 +3,7 @@
 Status: in flight (Phase 5a/5b — export + Units append — implemented; Phase 4
 read path unscheduled)
 Depends on: acq-store-decoupling.md
+Next: Phase 4 read path (unscheduled — start only when asked)
 
 ## Motivation
 

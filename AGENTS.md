@@ -4,6 +4,27 @@ InVivoSuite is a Python package (GPLv3) for analyzing in-vivo electrophysiology:
 spikes (Kilosort output) and LFPs from multisite silicon probes, stored as HDF5.
 It intentionally avoids `neo`/`quantities` unit arrays — everything is plain NumPy.
 
+## Workflow (read first)
+
+- **Definition of done** for any code change — all three must be green
+  (the whole set takes ~20 s; pytest dominates):
+  `uv run pytest -q` · `uv run ruff check .` · `uv run ty check`.
+  While iterating, run the relevant file first (`uv run pytest -q tests/test_x.py`).
+- **Where work comes from:** `ROADMAP.md` (status table) → one file per
+  project in `roadmap/`. Each file is self-contained: Motivation, phased
+  checklist with *Acceptance* checks, Notes. Read only the file for the task.
+- **When a phase lands:** tick its checkbox (one-paragraph summary of what
+  changed + acceptance evidence), update the project's `Status:` line *and*
+  its row in `ROADMAP.md`, and put non-obvious decisions in its Notes. Promote
+  a finding into AGENTS.md only if it is a slow-changing invariant or a trap
+  every future task could hit.
+- **Commits:** Conventional Commits, scoped by area — `feat(ppc): ...`,
+  `fix(docs): ...`, `refactor(surrogates): ...`, `test(acq): ...`,
+  `docs(roadmap): ...`, `ci: ...`, `chore: ...`. One logical change per commit.
+- **Shell (Windows):** PowerShell is primary; Git Bash is also available.
+  Don't pipe a long native process through `Select-Object -First N` (it
+  kills the process early) — use `-Last N` or `tail`.
+
 ## Environment & Commands
 
 - Package manager: **uv**. Python >= 3.10 (repo pins 3.12 via `.python-version`).
@@ -16,8 +37,8 @@ It intentionally avoids `neo`/`quantities` unit arrays — everything is plain N
 ## Repository map
 
 - `invivosuite/acq/` — the manager/data-access layer, organized as an
-  inheritance hierarchy (the manager classes are no longer base-less mixins of a
-  composed class — see git history around the "analysis classes separate" refactor):
+  inheritance hierarchy (`AcqManager` → `SpkManager`/`LFPManager` →
+  `SpkLFPManager`):
   - `acq_manager.py` — `AcqManager`, the **session/base class**: extraction
     orchestration over a pluggable store — `acq`/`multichan_acq`/`avg_acq`
     (window resolution → scaling → referencing → filter → downsample),
@@ -127,13 +148,17 @@ It intentionally avoids `neo`/`quantities` unit arrays — everything is plain N
   verify the diff shrank rather than grew. After upgrading `ty`, re-run
   `--update-baseline` (the baseline format is preview and may change between
   releases) and review the diff. Inline suppression uses `ty: ignore`
-  comments. The two legacy modules with syntax errors are excluded from ty as
-  well as ruff.
+  comments. In CI the `ty check` step runs only on the Windows matrix leg:
+  the baseline was generated on Windows and platform-dependent code paths
+  (PL2/pypl2 loading, win32 branches) type differently on ubuntu. The two
+  legacy modules with syntax errors are excluded from ty as well as ruff.
 - `tests/conftest.py` builds a small synthetic HDF5 recording + fake Kilosort
   directory (fixtures `synthetic_manager` / `synthetic_path`), so the manager
   classes can be exercised without real data (`synthetic_manager` is a
   `SpkLFPManager` — the full stack; `synthetic_path` uses the base `AcqManager`
-  to build files). Reuse these fixtures rather than mocking HDF5.
+  to build files). The builders live in `invivosuite/utils/testing.py`
+  (shared with the docs quickstarts); conftest only wraps them as fixtures.
+  Reuse these fixtures rather than mocking HDF5.
 - `tests/test_store_contract.py` runs the same analysis battery on an
   `InMemoryStore` (via `AcqManager.from_store`) and the HDF5 fixture and
   requires identical results — the proof that the analysis layer is
@@ -192,18 +217,45 @@ It intentionally avoids `neo`/`quantities` unit arrays — everything is plain N
 - The PPC surrogate null (`ppc_surrogate_dist`/`ppc_significance` in
   `spike_lfp_functions/spike_phase.py`) shifts spike bins on the phase-trace
   grid: shifting spikes by `k * nperseg` samples equals rolling the trace by
-  `k` bins. Support is always finite (`n_bins - 2 * min_shift + 1`);
-  `min_shift=None` auto-fits the distance at which the trace stops
-  predicting its own phase — the first lag where the shifted-self coherence
-  `|ifft(|fft(exp(i*phase))**2)|/n` drops below 0.5. Because real traces are
-  mixed-frequency, a near-periodic trace needs several cycles of minimum
-  shift while a richly modulated one needs less; a pure stationary tone (or
-  a constant trace) never decorrelates, so the degenerate null is refused
-  and an explicit `min_shift` is required. Only the circular shift is
-  accepted for PPC; the renewal/isi/jitter nulls regenerate or dither the
-  train and confound coupling with firing pattern.
+  `k` bins. Support is finite (`n_bins - 2 * min_shift + 1`).
+  `min_shift=None` auto-fits the first lag where the trace's shifted-self
+  phase coherence drops below 0.5; a pure tone or constant trace never
+  decorrelates and is refused (pass an explicit `min_shift`), so test
+  traces must be modulated. Only the circular shift is accepted for PPC
+  (the other nulls confound coupling with firing pattern). Derivation:
+  `roadmap/surrogate-module.md` (Phase 4).
+
+## Documentation
+
+- MyST (Jupyter Book 2) site in `docs/`: `uv sync --group docs`, then from
+  `docs/` run `uv run myst start --execute` (live preview at
+  http://localhost:3000). Deploys from `.github/workflows/docs.yml` (ubuntu)
+  to https://larshenriknelson.github.io/InVivoSuite/. MyST needs
+  **Node >= 22**: agent shells are headless and may lack it — prepend
+  `$env:APPDATA\fnm\node-versions\v22.24.0\installation` to `$env:Path`.
+  The full static export (`myst build --html`) is broken on this Windows
+  machine by an upstream mystmd 1.15.0 bug; rely on CI for it. Deployment
+  and routing history: `roadmap/docs-site.md` Notes.
+- Chapters are executed MyST markdown (`.md` with `{code-cell}` blocks).
+  Outputs are baked at build time, never committed; keep cells seeded,
+  deterministic and fast (`plt.show()` at the end of figure cells — MyST
+  suppresses bare matplotlib reprs). MyST `{ref}` targets cannot span a
+  line break.
+- `uv run python tools/gen_reference.py` regenerates `docs/05-reference/api/`
+  from docstrings (griffe, static parse, `auto` docstring style — the repo
+  mixes Google `Args:` and NumPy sections). Output is committed: **re-run it
+  after any public API/docstring change**, or the docs CI `--check` fails. It excludes the two
+  unparseable legacy modules and reports undocumented public objects
+  (`--strict` turns the report into a failure once the backlog is cleared).
+- Example data: `invivosuite/examples.py` fetches pinned GitHub release
+  assets via pooch (lazy import; sha256 registry). `tools/trim_recording.py`
+  produces the assets with full provenance. The two worked-example chapters
+  stay `execute: skip: true` until the first data release is published
+  (roadmap: `docs-site.md`, Phase 3).
 
 ## Roadmap
 
 Work is tracked one project per file under `roadmap/` (index and status
-table: `ROADMAP.md`); AGENTS.md itself only holds slow-changing invariants.
+table: `ROADMAP.md`; new projects copy `roadmap/_template.md`); AGENTS.md
+itself only holds slow-changing invariants. See "Workflow" at the top for
+how to update them when work lands.

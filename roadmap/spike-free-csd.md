@@ -2,6 +2,7 @@
 
 Status: user-run (Phase 4)
 Depends on: none
+Next: Phase 4 is maintainer-run on real data; agents act only on reported findings
 
 ## Motivation
 
