@@ -87,7 +87,8 @@ It intentionally avoids `neo`/`quantities` unit arrays — everything is plain N
     a null). `core.py`: null registry/dispatch (`null_prep`, batched generation
     via `SurrogateStream`, support counting) and the renewal/ISI-shuffle/
     circular-shift nulls; `jitter.py`: the jitter family (spike-preserving
-    displacement nulls); `significance.py`: add-one MC p-values and the CSM
+    displacement nulls); `joint_isi.py`: the joint-ISI dither (log-ISI
+    grid + numba even/odd kernel); `significance.py`: add-one MC p-values and the CSM
     sequential test (`sequential_mc_test`). Consumers plug in their own
     statistic: `spike_functions.sttc_methods` (STTC) and the PPC circular-shift
     null in `spike_lfp_functions.spike_phase`.

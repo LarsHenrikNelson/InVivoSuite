@@ -85,6 +85,7 @@ module, grouped by subpackage.
 - [`invivosuite.functions.surrogates`](invivosuite-functions-surrogates.md) — Statistic-agnostic surrogate machinery for spike-train null models.
 - [`invivosuite.functions.surrogates.core`](invivosuite-functions-surrogates-core.md) — Null-model dispatch and batched surrogate-train generation.
 - [`invivosuite.functions.surrogates.jitter`](invivosuite-functions-surrogates-jitter.md) — Jitter-family surrogate nulls: configs and train builders.
+- [`invivosuite.functions.surrogates.joint_isi`](invivosuite-functions-surrogates-joint_isi.md) — Joint-ISI dithering (Gerstein 2004; Louis et al. 2010).
 - [`invivosuite.functions.surrogates.significance`](invivosuite-functions-surrogates-significance.md) — Monte-Carlo significance for surrogate null distributions.
 
 ## `invivosuite`

@@ -15,6 +15,8 @@ Submodules:
   ``support_from_prep``) plus the renewal, IEI-shuffle and circular-shift
   nulls.
 - ``jitter`` - the jitter family (spike-preserving displacement nulls).
+- ``joint_isi`` - the joint-ISI dither (``JointISINull``), which moves
+  spikes along constant-sum ISI lines weighted by the joint ISI density.
 - ``significance`` - ``surrogate_p_value`` and ``sequential_mc_test``.
 
 Every public name is re-exported here, so
@@ -66,6 +68,7 @@ from .core import (
     warn_limited_support,
 )
 from .jitter import AdaptiveDitherNull, IntervalJitterNull, JitterNull
+from .joint_isi import JointISINull
 from .significance import (
     CSMTail,
     SignificanceResult,
@@ -81,6 +84,7 @@ __all__ = [
     "ISIShuffleNull",
     "IntervalJitterNull",
     "JitterNull",
+    "JointISINull",
     "NullConfig",
     "NullModel",
     "NullName",

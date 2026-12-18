@@ -6,7 +6,8 @@ preparation (``prepare_trains``), the per-null constant resolution
 counting. The renewal (``PoissonNull``), IEI-permutation
 (``ISIShuffleNull``) and circular-shift (``CircularShiftNull``) nulls are
 defined here; the jitter family (``JitterNull``, ``IntervalJitterNull``,
-``AdaptiveDitherNull``) lives in ``surrogates.jitter``.
+``AdaptiveDitherNull``) lives in ``surrogates.jitter`` and the joint-ISI
+dither (``JointISINull``) in ``surrogates.joint_isi``.
 
 The generation code was moved verbatim from ``sttc_methods.py``, so the
 random consumption pattern (and therefore every seeded null distribution)
@@ -29,6 +30,7 @@ from .jitter import (
     _adaptive_dither_bounds,
     _jitter_chunk,
 )
+from .joint_isi import JointISINull, _joint_isi_chunk, joint_isi_prep
 
 __all__ = [
     "CircularShiftNull",
@@ -143,7 +145,7 @@ class CircularShiftNull(NamedTuple):
 #: Accepted name strings for a ``null`` argument.
 NullName = Literal[
     "poisson", "isi_shuffle", "circular_shift", "jitter", "interval_jitter",
-    "adaptive_dither",
+    "adaptive_dither", "joint_isi",
 ]
 #: A null-model config instance.
 NullConfig = (
@@ -153,6 +155,7 @@ NullConfig = (
     | JitterNull
     | IntervalJitterNull
     | AdaptiveDitherNull
+    | JointISINull
 )
 #: A null model: one of the config classes or its name string.
 NullModel = NullName | NullConfig
@@ -166,6 +169,7 @@ _NULL_MODELS: dict[str, type] = {
     "jitter": JitterNull,
     "interval_jitter": IntervalJitterNull,
     "adaptive_dither": AdaptiveDitherNull,
+    "joint_isi": JointISINull,
 }
 
 
@@ -284,8 +288,8 @@ def null_prep(
         default_min_shift (float | None, optional): Fallback for
             ``CircularShiftNull(min_shift=None)``. Defaults to None.
         default_jitter_window (float | None, optional): Fallback for
-            ``JitterNull(window=None)`` and
-            ``IntervalJitterNull(width=None)``. Defaults to None.
+            ``JitterNull(window=None)``, ``IntervalJitterNull(width=None)``
+            and ``JointISINull(dither=None)``. Defaults to None.
 
     Returns:
         NullPrep: Constants consumed by ``SurrogateStream``.
@@ -391,6 +395,35 @@ def null_prep(
                 _adaptive_dither_bounds(t1, start, stop),
                 _adaptive_dither_bounds(t2, start, stop),
             ),
+        )
+
+    if isinstance(null, JointISINull):
+        dither = default_jitter_window if null.dither is None else float(null.dither)
+        if dither is None:
+            raise ValueError(
+                "JointISINull needs dither; the caller supplied no "
+                "default_jitter_window."
+            )
+        if not dither > 0:
+            raise ValueError("The joint-ISI dither must be positive.")
+        if not (np.isfinite(null.sigma) and null.sigma > 0):
+            raise ValueError("The joint-ISI smoothing sigma must be positive.")
+        preps = []
+        for times in (t1, t2):
+            isi = np.diff(times)
+            if np.count_nonzero((isi[:-1] > 0) & (isi[1:] > 0)) < 1:
+                raise ValueError(
+                    "Joint-ISI dithering needs at least one pair of successive "
+                    "positive ISIs (three distinct spikes) per train."
+                )
+            preps.append(
+                joint_isi_prep(
+                    times, dither, float(null.sigma), bool(null.use_sqrt),
+                    bool(null.cutoff),
+                )
+            )
+        return NullPrep(
+            "joint_isi", t1, t2, scale, start, stop, span, was_int, tuple(preps)
         )
 
     # JitterNull is the only remaining null model.
@@ -563,6 +596,11 @@ class SurrogateStream:
             (lo1, hi1), (lo2, hi2) = prep.params
             mat1 = _bounded_chunk(rows, lo1, hi1, start, stop, rng)
             mat2 = _bounded_chunk(rows, lo2, hi2, start, stop, rng)
+            return SurrogateDraw(mat1, None, mat2, None)
+        if prep.method == "joint_isi":
+            jp1, jp2 = prep.params
+            mat1 = _joint_isi_chunk(rows, jp1, start, stop, rng)
+            mat2 = _joint_isi_chunk(rows, jp2, start, stop, rng)
             return SurrogateDraw(mat1, None, mat2, None)
         # pragma: no cover - null_prep already rejects these
         raise ValueError(f"Unknown method '{prep.method}'.")

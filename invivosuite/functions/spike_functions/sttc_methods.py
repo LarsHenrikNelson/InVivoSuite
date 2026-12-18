@@ -10,6 +10,7 @@ from ..surrogates import (
     ISIShuffleNull,
     IntervalJitterNull,
     JitterNull,
+    JointISINull,
     NullModel,
     NullName,
     NullPrep,
@@ -33,6 +34,7 @@ __all__ = [
     "ISIShuffleNull",
     "IntervalJitterNull",
     "JitterNull",
+    "JointISINull",
     "NullModel",
     "NullName",
     "PoissonNull",
@@ -355,7 +357,8 @@ def surrogate_support(
         stop (float | int): End of the analysis window.
         null (NullModel, optional): Null model; see ``sttc_surrogate_dist``
             and the null config classes. "poisson" and the jitter family
-            ("jitter", "interval_jitter", "adaptive_dither") draw continuous
+            ("jitter", "interval_jitter", "adaptive_dither", "joint_isi")
+            draw continuous
             ensembles (unbounded support); "isi_shuffle" support
             is the product of the multiset permutation counts of both trains'
             IEIs; "circular_shift" support is the number of admissible
@@ -383,7 +386,7 @@ def _row_bytes(prep: NullPrep) -> int:
 
 #: Nulls whose draws are two fixed-width (rows, n_spikes) matrices.
 _FIXED_WIDTH_NULLS = frozenset(
-    {"isi_shuffle", "jitter", "interval_jitter", "adaptive_dither"}
+    {"isi_shuffle", "jitter", "interval_jitter", "adaptive_dither", "joint_isi"}
 )
 
 
@@ -458,10 +461,11 @@ def sttc_surrogate_dist(
         null (NullModel, optional): Null model for the surrogates: one of the
             config classes ``PoissonNull`` (rate-matched renewal; the
             default), ``ISIShuffleNull``, ``CircularShiftNull``,
-            ``JitterNull``, ``IntervalJitterNull`` or ``AdaptiveDitherNull``, or
-            the name string of one of them. The class docstrings describe
-            the models and their parameters; ``JitterNull.window`` and
-            ``IntervalJitterNull.width`` default to ``4 * dt``.
+            ``JitterNull``, ``IntervalJitterNull``, ``AdaptiveDitherNull`` or
+            ``JointISINull``, or the name string of one of them. The class
+            docstrings describe the models and their parameters;
+            ``JitterNull.window``, ``IntervalJitterNull.width`` and
+            ``JointISINull.dither`` default to ``4 * dt``.
             Defaults to "poisson".
         reps (int, optional): Number of surrogate pairs. Defaults to 1000.
         rng (int | np.random.Generator | None, optional): Seed or generator for

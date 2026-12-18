@@ -1,0 +1,99 @@
+# `invivosuite.functions.surrogates.joint_isi`
+
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/joint_isi.py)
+
+Joint-ISI dithering (Gerstein 2004; Louis et al. 2010).
+
+Each spike is moved along the line of constant ``ISI_left + ISI_right`` (its
+two neighbors stay put), with the new position drawn from the smoothed joint
+density of successive ISI pairs ``(ISI_i, ISI_i+1)`` restricted to that
+line. Serial ISI correlations (burst shape, slow ISI drift) therefore
+survive in the surrogates, unlike under ISI shuffling or uniform dithering,
+while spike timing finer than the local ISI scale is randomized.
+
+Recipe (following elephant's ``JointISI``, BSD-3, by the elephant authors):
+histogram the ISI pairs, optionally take the square root of the counts
+(Gerstein's variance-stabilizing transform), smooth with a 2D Gaussian,
+then dither the even-indexed spikes (odd neighbors fixed) followed by the
+odd-indexed spikes (dithered even neighbors fixed). The alternation keeps
+the neighbors of every moving spike fixed, so all rows are independent and
+the generation vectorizes across rows (a numba kernel, ``prange`` over
+rows).
+
+Two deliberate departures from elephant:
+
+- The histogram lives on a *log-ISI* grid spanning the observed ISIs
+  instead of a linear grid truncated at a fixed ISI (elephant: 100 ms, with
+  uniform dithering beyond it). A burst's edge spike pairs a short
+  within-burst ISI with a long inter-burst ISI; on a truncated linear grid
+  it falls outside the histogram and is dithered uniformly, which erodes
+  bursts from their edges (see ``roadmap/structure-aware-surrogates.md``).
+  The log grid covers both scales with one resolution, makes the smoothing
+  bandwidth relative (``sigma`` is in natural-log units) and makes the null
+  unit-free.
+- Positions along the constant-sum line ``a + b = s`` are parametrized by
+  ``x = log(a / b)``. Since ``da / dx = a b / s``, the density of ``x`` is
+  exactly proportional to the log-grid density ``q(log a, log b)``, so a
+  uniform ``x`` grid with the histogram's bin width samples the line
+  accurately near both ends (a spike close to either neighbor).
+
+## Classes
+
+### `JointISINull`
+
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/joint_isi.py#L52)
+
+Joint-ISI dither null (Gerstein 2004; Louis et al. 2010).
+
+Both trains are redrawn independently. Every spike is moved along the
+line that keeps the sum of its two adjacent ISIs constant, with the new
+position drawn from the smoothed joint histogram of successive ISI
+pairs ``(ISI_i, ISI_i+1)`` of its own train, restricted to a
+displacement of at most ``dither``. Even-indexed spikes are dithered
+first (odd neighbors fixed), then odd-indexed spikes (dithered even
+neighbors fixed). The first and last spikes have a single ISI and are
+dithered uniformly within ``dither``, the window and their neighbor.
+
+Preserved: spike count and order exactly, the joint ISI distribution
+(and with it the ISI marginal, serial ISI correlations and burst shape)
+up to the smoothing, and rate structure slower than ``dither``.
+Destroyed: timing finer than the local ISI scale, including
+synchrony with other trains.
+
+The histogram is built on a log-ISI grid (see the module docstring for
+why this departs from elephant's linear, truncated grid), so ``sigma``
+is a relative bandwidth: ``0.15`` smooths ISIs by about 15 %.
+
+**Attributes:**
+
+- **dither** (`float | None`) — Maximum displacement of a spike; ``None`` falls back to the caller's jitter default (for the STTC ``4 * dt``). Keep it below the gaps between bursts: ``np.inf`` lets each spike range over the whole interval between its neighbors, and a burst's edge spike then jumps to the matching ``(short, long)`` mode at the end of the *previous* burst, dissolving the bursts. Defaults to None.
+- **sigma** (`float`) — Gaussian smoothing bandwidth of the joint histogram in natural-log ISI units. Defaults to 0.15.
+- **use_sqrt** (`bool`) — Take the square root of the histogram counts before smoothing (Gerstein 2004), which flattens dominant ISI modes. Defaults to False.
+- **cutoff** (`bool`) — Keep every surrogate ISI at or above the minimum observed ISI of the train, so a dead time survives the smoothing (elephant's ``cutoff``). Defaults to True.
+
+### `JointISIPrep`
+
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/joint_isi.py#L98)
+
+Per-train constants of the joint-ISI dither (built by ``joint_isi_prep``).
+
+**Attributes:**
+
+- **times** (`np.ndarray`) — Sorted observed spike times.
+- **grid** (`np.ndarray`) — ``(n, n)`` smoothed joint density on the log-ISI grid, ``grid[i, j]`` at ``(log ISI_left, log ISI_right)`` bin centers ``log_lo + (i + 0.5) * bin_width``.
+- **log_lo** (`float`) — Lower edge of the log-ISI grid.
+- **bin_width** (`float`) — Bin width of the log-ISI grid.
+- **dither** (`float`) — Maximum displacement.
+- **min_isi** (`float`) — Hard lower bound on every surrogate ISI.
+
+## Functions
+
+### `joint_isi_prep`
+
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/joint_isi.py#L120)
+
+```python
+joint_isi_prep(times: np.ndarray, dither: float, sigma: float, use_sqrt: bool, cutoff: bool) -> JointISIPrep
+```
+
+Build the smoothed log joint-ISI grid of one sorted train.

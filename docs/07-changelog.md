@@ -17,6 +17,9 @@ criteria live in `ROADMAP.md` and `roadmap/`.
   `IntervalJitterNull` (`"interval_jitter"`, Harrison-Geman per-bin
   jitter) and `AdaptiveDitherNull` (`"adaptive_dither"`, ISI-adaptive dither that
   keeps bursts), available to the STTC via `null=`.
+- **Joint-ISI dither null** (`JointISINull`, `"joint_isi"`): spikes move
+  along constant-sum ISI lines weighted by the smoothed joint ISI density
+  (log-ISI grid), preserving serial ISI correlations and bursts.
 
 ## 2026.05.05
 
