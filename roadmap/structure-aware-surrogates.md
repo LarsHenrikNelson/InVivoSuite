@@ -1,4 +1,4 @@
-# Structure-aware surrogate nulls (interval jitter, ISI dither, joint-ISI dither, operational-time dither, pattern jitter, point-process GLM)
+# Structure-aware surrogate nulls (interval jitter, adaptive dither, joint-ISI dither, operational-time dither, pattern jitter, point-process GLM)
 
 Status: in flight (Phases 0-1 done)
 Depends on: surrogate-module
@@ -56,20 +56,20 @@ without new statistics code.
       Amarasingham et al. 2012): bins of `width` anchored at `start` (last
       bin truncated at `stop`), each spike redrawn within its bin; per-bin
       counts exact; `width=None` falls back to `default_jitter_window` (STTC
-      `4 * dt`). (b) `ISIDitherNull` (`isi_dither`): each spike redrawn
+      `4 * dt`). (b) `AdaptiveDitherNull` (`adaptive_dither`): each spike redrawn
       within +/- half its *smaller* adjacent ISI (window edge for the
       first/last spike) — order and count exact, zero-mean displacement,
       surrogate ISI in `[0, 2 * ISI]`. The STTC gets both via `null=`; both
       report infinite support. The PPC still accepts only circular shift.
       *Acceptance* (`tests/test_jitter_nulls.py`, 15 tests, ~12 s):
       per-bin counts preserved for every row incl. a spike at exactly
-      `stop` and a truncated last bin; ISI-dither bounds/order/ISI-range/
+      `stop` and a truncated last bin; adaptive-dither bounds/order/ISI-range/
       zero-mean invariants; on bursty trains (observed short-ISI fraction
-      0.82) the ISI dither keeps it within 0.02 while uniform and interval
+      0.82) the adaptive dither keeps it within 0.02 while uniform and interval
       jitter at 50 ms lose > 0.2; level on 60 independent bursty pairs
       <= 8 rejects for both; power 8/8 on planted +/- 1 ms synchrony and
       p = 2/201 on identical trains; burst flagship (co-timed bursts,
-      independent fine timing, 60 pairs): ISI dither rejects at the
+      independent fine timing, 60 pairs): the adaptive dither rejects at the
       nominal level (4/60 in the tuning run, test bound <= 8) while Poisson
       and uniform jitter reject >= 11/12. Both nulls also joined the shared
       parametrized STTC checks (centered null, synchrony, unit invariance,
@@ -148,15 +148,17 @@ without new statistics code.
 - Phase 1 naming/definition (settled 2026-12-18): the draft definition
   (uniform between the *midpoints* to the neighbors) was neither published
   interval jitter nor the Louis et al. ISI dither, so both readings ship:
-  `interval_jitter` is the published Harrison-Geman method, `isi_dither`
+  `interval_jitter` is the published Harrison-Geman method, `adaptive_dither`
   the ISI-adaptive one. The midpoint bounds were replaced by symmetric
   +/- half-the-smaller-ISI bounds after prototyping: a burst's edge spikes
   have one long neighbor ISI, so midpoint bounds let them drift by half the
   inter-burst gap (biased outward) — the short-ISI fraction fell from 0.82
   to 0.48, *worse* than uniform 50 ms jitter (0.55), and the burst
   flagship was flagged 20/20. The symmetric bounds keep 0.815 and flag it
-  0/20. The name `isi_dither` is ours; the docstring warns it is not the
-  joint-ISI dither of Gerstein/Louis et al.
+  0/20. Named `adaptive_dither` / `AdaptiveDitherNull` (first shipped as
+  `isi_dither`, renamed the same day) to avoid confusion with "ISI
+  dithering", which in Gerstein / Louis et al. / elephant draws moves from
+  a (joint) ISI distribution — the Phase 2/3 family, not this null.
 - Open questions to settle at scheduling: (b) a canonical citation and precise definition for
   pattern jitter — the spike-centered-jitter critique literature and the
   NEUROSTR robustness methods are the closest references so far; (c) GLM bin
@@ -166,7 +168,7 @@ without new statistics code.
   schedule together.
 - `interval_jitter` with a width above the burst duration scatters bursts
   over their bin (at the STTC default width 4 * dt = 20 ms it flags the burst flagship 60/60): it
-  conditions on binned rate, not on ISI structure. Use `isi_dither` (or
+  conditions on binned rate, not on ISI structure. Use `adaptive_dither` (or
   the later Phase 2-4 nulls) when bursts must survive.
 - All new nulls have continuous support, so `warn_limited_support` never
   fires for them; `sttc_methods.surrogate_support` just reports inf.

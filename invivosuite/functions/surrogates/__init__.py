@@ -65,7 +65,7 @@ from .core import (
     support_from_prep,
     warn_limited_support,
 )
-from .jitter import ISIDitherNull, IntervalJitterNull, JitterNull
+from .jitter import AdaptiveDitherNull, IntervalJitterNull, JitterNull
 from .significance import (
     CSMTail,
     SignificanceResult,
@@ -77,7 +77,7 @@ from .significance import (
 __all__ = [
     "CSMTail",
     "CircularShiftNull",
-    "ISIDitherNull",
+    "AdaptiveDitherNull",
     "ISIShuffleNull",
     "IntervalJitterNull",
     "JitterNull",

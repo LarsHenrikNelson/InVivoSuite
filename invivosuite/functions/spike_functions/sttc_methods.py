@@ -6,7 +6,7 @@ from numba import njit, prange
 from ..surrogates import (
     CSMTail as _CSMTail,
     CircularShiftNull,
-    ISIDitherNull,
+    AdaptiveDitherNull,
     ISIShuffleNull,
     IntervalJitterNull,
     JitterNull,
@@ -29,7 +29,7 @@ from ..surrogates import (
 
 __all__ = [
     "CircularShiftNull",
-    "ISIDitherNull",
+    "AdaptiveDitherNull",
     "ISIShuffleNull",
     "IntervalJitterNull",
     "JitterNull",
@@ -355,7 +355,7 @@ def surrogate_support(
         stop (float | int): End of the analysis window.
         null (NullModel, optional): Null model; see ``sttc_surrogate_dist``
             and the null config classes. "poisson" and the jitter family
-            ("jitter", "interval_jitter", "isi_dither") draw continuous
+            ("jitter", "interval_jitter", "adaptive_dither") draw continuous
             ensembles (unbounded support); "isi_shuffle" support
             is the product of the multiset permutation counts of both trains'
             IEIs; "circular_shift" support is the number of admissible
@@ -383,7 +383,7 @@ def _row_bytes(prep: NullPrep) -> int:
 
 #: Nulls whose draws are two fixed-width (rows, n_spikes) matrices.
 _FIXED_WIDTH_NULLS = frozenset(
-    {"isi_shuffle", "jitter", "interval_jitter", "isi_dither"}
+    {"isi_shuffle", "jitter", "interval_jitter", "adaptive_dither"}
 )
 
 
@@ -458,7 +458,7 @@ def sttc_surrogate_dist(
         null (NullModel, optional): Null model for the surrogates: one of the
             config classes ``PoissonNull`` (rate-matched renewal; the
             default), ``ISIShuffleNull``, ``CircularShiftNull``,
-            ``JitterNull``, ``IntervalJitterNull`` or ``ISIDitherNull``, or
+            ``JitterNull``, ``IntervalJitterNull`` or ``AdaptiveDitherNull``, or
             the name string of one of them. The class docstrings describe
             the models and their parameters; ``JitterNull.window`` and
             ``IntervalJitterNull.width`` default to ``4 * dt``.

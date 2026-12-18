@@ -1,4 +1,4 @@
-"""Tests for the structure-aware jitter nulls (interval jitter, ISI dither).
+"""Tests for the structure-aware jitter nulls (interval jitter, adaptive dither).
 
 Phase 1 of roadmap/structure-aware-surrogates.md: generation invariants on
 the generic stream, then STTC level/power sims, including the burst flagship
@@ -13,7 +13,7 @@ import pytest
 
 from invivosuite.functions import surrogates
 from invivosuite.functions.spike_functions.sttc_methods import (
-    ISIDitherNull,
+    AdaptiveDitherNull,
     IntervalJitterNull,
     JitterNull,
     sttc,
@@ -70,7 +70,7 @@ def _decisions(pairs, null, seed):
     "name, config",
     [
         ("interval_jitter", IntervalJitterNull()),
-        ("isi_dither", ISIDitherNull()),
+        ("adaptive_dither", AdaptiveDitherNull()),
     ],
 )
 def test_names_and_configs_agree(name, config):
@@ -115,13 +115,13 @@ def test_interval_jitter_validates_width():
     with pytest.raises(TypeError):
         IntervalJitterNull(window=0.1)  # ty: ignore[unknown-argument]
     with pytest.raises(TypeError):
-        ISIDitherNull(width=0.1)  # ty: ignore[unknown-argument]
+        AdaptiveDitherNull(width=0.1)  # ty: ignore[unknown-argument]
 
 
 def test_configs_reexported_from_one_place():
     assert surrogates.IntervalJitterNull is IntervalJitterNull
-    assert surrogates.ISIDitherNull is ISIDitherNull
-    assert surrogates.jitter.ISIDitherNull is ISIDitherNull
+    assert surrogates.AdaptiveDitherNull is AdaptiveDitherNull
+    assert surrogates.jitter.AdaptiveDitherNull is AdaptiveDitherNull
 
 
 # ----------------------------------------------------------- invariants
@@ -153,10 +153,10 @@ def test_interval_jitter_preserves_bin_counts():
                 np.testing.assert_array_equal(np.histogram(row, edges)[0], expected)
 
 
-def test_isi_dither_invariants():
+def test_adaptive_dither_invariants():
     rng = np.random.default_rng(8)
     t = _bursty(rng)
-    prep, draw = _draw(t, t, "isi_dither", rows=60)
+    prep, draw = _draw(t, t, "adaptive_dither", rows=60)
     mat = draw.mat1
     assert mat is not None
     assert mat.shape == (60, t.size)
@@ -177,18 +177,18 @@ def test_isi_dither_invariants():
     assert abs(z) < 4
 
 
-def test_isi_dither_spike_on_window_edge_stays_put():
+def test_adaptive_dither_spike_on_window_edge_stays_put():
     t = np.array([0.0, 1.0, 2.5, 10.0])
-    _, draw = _draw(t, t, "isi_dither", rows=20)
+    _, draw = _draw(t, t, "adaptive_dither", rows=20)
     assert draw.mat1 is not None
     assert np.all(draw.mat1[:, 0] == 0.0)
-    prep = surrogates.prepare_null(t, t, START, 10.0, "isi_dither")
+    prep = surrogates.prepare_null(t, t, START, 10.0, "adaptive_dither")
     mat = surrogates.SurrogateStream(prep, 2).draw(20).mat1
     assert mat is not None
     assert np.all(mat[:, -1] == 10.0)
 
 
-def test_isi_dither_keeps_bursts_uniform_jitter_does_not():
+def test_adaptive_dither_keeps_bursts_uniform_jitter_does_not():
     # fraction of within-burst ISIs (< 10 ms) on bursty trains: the ISI
     # dither keeps it, uniform jitter and interval jitter at matched
     # (burst-scale) windows scatter it
@@ -202,7 +202,7 @@ def test_isi_dither_keeps_bursts_uniform_jitter_does_not():
         assert draw.mat1 is not None
         return np.mean(np.diff(draw.mat1, axis=1) < 0.01)
 
-    assert abs(short_fraction("isi_dither") - observed) < 0.02
+    assert abs(short_fraction("adaptive_dither") - observed) < 0.02
     assert short_fraction(JitterNull(window=0.05)) < observed - 0.2
     assert short_fraction(IntervalJitterNull(width=0.05)) < observed - 0.2
 
@@ -211,7 +211,7 @@ def test_isi_dither_keeps_bursts_uniform_jitter_does_not():
 
 
 @pytest.mark.parametrize(
-    "null", [IntervalJitterNull(width=0.02), ISIDitherNull()]
+    "null", [IntervalJitterNull(width=0.02), AdaptiveDitherNull()]
 )
 def test_level_on_independent_bursty_trains(null):
     # bursty pairs are the harder case for the level (a rate-only null is
@@ -222,7 +222,7 @@ def test_level_on_independent_bursty_trains(null):
     assert _decisions(pairs, null, seed=1) <= 8  # expected ~ alpha * 60 = 3
 
 
-@pytest.mark.parametrize("null", ["interval_jitter", "isi_dither"])
+@pytest.mark.parametrize("null", ["interval_jitter", "adaptive_dither"])
 def test_power_against_planted_synchrony(null):
     # bursty trains plus 30 % of train 1's spikes copied into train 2 with
     # +/- 1 ms offsets (well inside dt)
@@ -239,7 +239,7 @@ def test_power_against_planted_synchrony(null):
 def test_power_on_identical_trains():
     t = gen_spike_train(STOP, 5.0, rng=11)
     observed = sttc(t, t.copy(), dt=0.02, start=START, stop=STOP)[0]
-    for null in ("interval_jitter", "isi_dither"):
+    for null in ("interval_jitter", "adaptive_dither"):
         dist = sttc_surrogate_dist(
             t, t.copy(), dt=0.02, start=START, stop=STOP, null=null,
             reps=200, rng=41,
@@ -249,7 +249,7 @@ def test_power_on_identical_trains():
 
 def test_burst_flagship():
     # co-timed bursts (shared onsets, +/- 10 ms) with independent within-
-    # burst timing: the STTC elevation is burst-driven. The ISI dither keeps
+    # burst timing: the STTC elevation is burst-driven. The adaptive dither keeps
     # burst placement and shape, so it reproduces the elevation and does
     # not flag it beyond the nominal level; the rate-only Poisson null and
     # uniform jitter flag nearly every pair.
@@ -260,6 +260,6 @@ def test_burst_flagship():
         x = _bursty(rng, onsets)
         y = _bursty(rng, onsets + rng.uniform(-0.01, 0.01, onsets.size))
         pairs.append((x, y))
-    assert _decisions(pairs, "isi_dither", seed=4) <= 8  # ~ alpha * 60 = 3
+    assert _decisions(pairs, "adaptive_dither", seed=4) <= 8  # ~ alpha * 60 = 3
     assert _decisions(pairs[:12], "poisson", seed=5) >= 11
     assert _decisions(pairs[:12], "jitter", seed=6) >= 11

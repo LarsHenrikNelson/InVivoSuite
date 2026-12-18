@@ -34,7 +34,7 @@ START = 0.0
 STOP = 100.0
 METHODS = (
     "poisson", "isi_shuffle", "circular_shift", "jitter", "interval_jitter",
-    "isi_dither",
+    "adaptive_dither",
 )
 
 

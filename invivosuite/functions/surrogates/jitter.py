@@ -11,7 +11,7 @@ decides which structure of the observed train survives in the surrogates:
 - ``IntervalJitterNull`` - fixed bins tiling the analysis window; each
   spike is redrawn within its own bin, so per-bin counts are preserved
   exactly (Harrison-Geman interval jitter).
-- ``ISIDitherNull`` - each spike is redrawn within +/- half its smaller
+- ``AdaptiveDitherNull`` - each spike is redrawn within +/- half its smaller
   adjacent ISI, so the window adapts to the local ISI: spikes inside bursts
   (including the burst edges) barely move while isolated spikes move far.
 
@@ -26,7 +26,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-__all__ = ["ISIDitherNull", "IntervalJitterNull", "JitterNull"]
+__all__ = ["AdaptiveDitherNull", "IntervalJitterNull", "JitterNull"]
 
 
 class JitterNull(NamedTuple):
@@ -68,7 +68,7 @@ class IntervalJitterNull(NamedTuple):
     width: float | None = None
 
 
-class ISIDitherNull(NamedTuple):
+class AdaptiveDitherNull(NamedTuple):
     """ISI-adaptive, order-preserving dither.
 
     Both trains are redrawn independently with each spike displaced
@@ -93,8 +93,9 @@ class ISIDitherNull(NamedTuple):
     edges - in simulations that destroyed more short-ISI structure than
     uniform jitter does.
 
-    Not to be confused with the joint-ISI dithering of Gerstein (2004) and
-    Louis et al. (2010), which draws moves from a (joint) ISI distribution.
+    The name deliberately avoids "ISI dithering", which in the literature
+    (Gerstein 2004; Louis et al. 2010; elephant's ``JointISI``) means
+    drawing moves from a (joint) ISI distribution - a different null.
     """
 
 
@@ -132,7 +133,7 @@ def _interval_jitter_bounds(times, start, stop, width):
     return lo, hi
 
 
-def _isi_dither_bounds(times, start, stop):
+def _adaptive_dither_bounds(times, start, stop):
     """Per-spike ``(lo, hi)`` bounds: ``+/-`` half the smaller adjacent ISI.
 
     The window edges stand in for the missing neighbors of the first and

@@ -15,7 +15,7 @@ criteria live in `ROADMAP.md` and `roadmap/`.
 - **Structure-aware jitter nulls** (`functions.surrogates`, now a package
   with `core` / `jitter` / `significance` submodules; imports unchanged):
   `IntervalJitterNull` (`"interval_jitter"`, Harrison-Geman per-bin
-  jitter) and `ISIDitherNull` (`"isi_dither"`, ISI-adaptive dither that
+  jitter) and `AdaptiveDitherNull` (`"adaptive_dither"`, ISI-adaptive dither that
   keeps bursts), available to the STTC via `null=`.
 
 ## 2026.05.05

@@ -10,7 +10,7 @@ preparation (``prepare_trains``), the per-null constant resolution
 counting. The renewal (``PoissonNull``), IEI-permutation
 (``ISIShuffleNull``) and circular-shift (``CircularShiftNull``) nulls are
 defined here; the jitter family (``JitterNull``, ``IntervalJitterNull``,
-``ISIDitherNull``) lives in ``surrogates.jitter``.
+``AdaptiveDitherNull``) lives in ``surrogates.jitter``.
 
 The generation code was moved verbatim from ``sttc_methods.py``, so the
 random consumption pattern (and therefore every seeded null distribution)
@@ -97,7 +97,7 @@ Validated inputs and per-null constants for surrogate generation.
 
 ### `SurrogateDraw`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/core.py#L492)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/core.py#L495)
 
 Surrogate spike trains for one chunk of draws.
 
@@ -110,7 +110,7 @@ leaves ``mat1 = None`` (train 1 is kept fixed by definition).
 
 ### `SurrogateStream`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/core.py#L509)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/core.py#L512)
 
 ```python
 SurrogateStream(prep: NullPrep, rng: int | np.random.Generator | None)
@@ -131,7 +131,7 @@ consumption pattern.
 
 #### `SurrogateStream.draw`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/core.py#L527)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/core.py#L530)
 
 ```python
 draw(rows: int) -> SurrogateDraw
@@ -229,7 +229,7 @@ default must pass the values explicitly.
 
 ### `prepare_null`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/core.py#L405)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/core.py#L408)
 
 ```python
 prepare_null(spk_times_1: np.ndarray, spk_times_2: np.ndarray, start: float | int, stop: float | int, null: NullModel, **kwargs) -> NullPrep
@@ -239,7 +239,7 @@ One-shot ``prepare_trains`` + ``null_prep`` (see ``null_prep``).
 
 ### `support_from_prep`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/core.py#L568)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/core.py#L571)
 
 ```python
 support_from_prep(prep: NullPrep) -> int | float
@@ -249,7 +249,7 @@ Distinct surrogate realizations available under the prepared null.
 
 ### `warn_limited_support`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/core.py#L583)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/core.py#L586)
 
 ```python
 warn_limited_support(support: int | float, method: str, label: str, value: int) -> None

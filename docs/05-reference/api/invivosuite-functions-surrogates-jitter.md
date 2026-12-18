@@ -15,7 +15,7 @@ decides which structure of the observed train survives in the surrogates:
 - ``IntervalJitterNull`` - fixed bins tiling the analysis window; each
   spike is redrawn within its own bin, so per-bin counts are preserved
   exactly (Harrison-Geman interval jitter).
-- ``ISIDitherNull`` - each spike is redrawn within +/- half its smaller
+- ``AdaptiveDitherNull`` - each spike is redrawn within +/- half its smaller
   adjacent ISI, so the window adapts to the local ISI: spikes inside bursts
   (including the burst edges) barely move while isolated spikes move far.
 
@@ -62,7 +62,7 @@ than ``width`` is scattered over its bin.
 
 - **width** (`float | None`) — Bin width; ``None`` falls back to the caller's jitter default (for the STTC ``4 * dt``). Use several times the dependence time scale. Defaults to None.
 
-### `ISIDitherNull`
+### `AdaptiveDitherNull`
 
 [source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/jitter.py#L71)
 
@@ -90,5 +90,6 @@ the inter-burst gap (biased outward), eroding every burst from its
 edges - in simulations that destroyed more short-ISI structure than
 uniform jitter does.
 
-Not to be confused with the joint-ISI dithering of Gerstein (2004) and
-Louis et al. (2010), which draws moves from a (joint) ISI distribution.
+The name deliberately avoids "ISI dithering", which in the literature
+(Gerstein 2004; Louis et al. 2010; elephant's ``JointISI``) means
+drawing moves from a (joint) ISI distribution - a different null.

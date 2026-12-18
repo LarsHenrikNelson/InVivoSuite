@@ -114,7 +114,7 @@ different surrogates can yield the same coefficient.
 - **dt** (`float | int`) — Coincidence window of the STTC.
 - **start** (`float | int`) — Start of the analysis window.
 - **stop** (`float | int`) — End of the analysis window.
-- **null** (`NullModel`, default: `'circular_shift'`) — Null model; see ``sttc_surrogate_dist`` and the null config classes. "poisson" and the jitter family ("jitter", "interval_jitter", "isi_dither") draw continuous ensembles (unbounded support); "isi_shuffle" support is the product of the multiset permutation counts of both trains' IEIs; "circular_shift" support is the number of admissible integer shifts for integer spike times and unbounded for float spike times. Defaults to "circular_shift".
+- **null** (`NullModel`, default: `'circular_shift'`) — Null model; see ``sttc_surrogate_dist`` and the null config classes. "poisson" and the jitter family ("jitter", "interval_jitter", "adaptive_dither") draw continuous ensembles (unbounded support); "isi_shuffle" support is the product of the multiset permutation counts of both trains' IEIs; "circular_shift" support is the number of admissible integer shifts for integer spike times and unbounded for float spike times. Defaults to "circular_shift".
 
 **Returns:**
 
@@ -151,7 +151,7 @@ warning.
 - **dt** (`float | int`) — Coincidence window of the STTC.
 - **start** (`float | int`) — Start of the analysis window.
 - **stop** (`float | int`) — End of the analysis window.
-- **null** (`NullModel`, default: `'poisson'`) — Null model for the surrogates: one of the config classes ``PoissonNull`` (rate-matched renewal; the default), ``ISIShuffleNull``, ``CircularShiftNull``, ``JitterNull``, ``IntervalJitterNull`` or ``ISIDitherNull``, or the name string of one of them. The class docstrings describe the models and their parameters; ``JitterNull.window`` and ``IntervalJitterNull.width`` default to ``4 * dt``. Defaults to "poisson".
+- **null** (`NullModel`, default: `'poisson'`) — Null model for the surrogates: one of the config classes ``PoissonNull`` (rate-matched renewal; the default), ``ISIShuffleNull``, ``CircularShiftNull``, ``JitterNull``, ``IntervalJitterNull`` or ``AdaptiveDitherNull``, or the name string of one of them. The class docstrings describe the models and their parameters; ``JitterNull.window`` and ``IntervalJitterNull.width`` default to ``4 * dt``. Defaults to "poisson".
 - **reps** (`int`, default: `1000`) — Number of surrogate pairs. Defaults to 1000.
 - **rng** (`int | np.random.Generator | None`, default: `None`) — Seed or generator for the surrogates. Defaults to None.
 

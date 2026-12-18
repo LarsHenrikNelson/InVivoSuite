@@ -6,7 +6,7 @@ preparation (``prepare_trains``), the per-null constant resolution
 counting. The renewal (``PoissonNull``), IEI-permutation
 (``ISIShuffleNull``) and circular-shift (``CircularShiftNull``) nulls are
 defined here; the jitter family (``JitterNull``, ``IntervalJitterNull``,
-``ISIDitherNull``) lives in ``surrogates.jitter``.
+``AdaptiveDitherNull``) lives in ``surrogates.jitter``.
 
 The generation code was moved verbatim from ``sttc_methods.py``, so the
 random consumption pattern (and therefore every seeded null distribution)
@@ -21,12 +21,12 @@ from typing import Literal, NamedTuple
 import numpy as np
 
 from .jitter import (
-    ISIDitherNull,
+    AdaptiveDitherNull,
     IntervalJitterNull,
     JitterNull,
     _bounded_chunk,
     _interval_jitter_bounds,
-    _isi_dither_bounds,
+    _adaptive_dither_bounds,
     _jitter_chunk,
 )
 
@@ -143,7 +143,7 @@ class CircularShiftNull(NamedTuple):
 #: Accepted name strings for a ``null`` argument.
 NullName = Literal[
     "poisson", "isi_shuffle", "circular_shift", "jitter", "interval_jitter",
-    "isi_dither",
+    "adaptive_dither",
 ]
 #: A null-model config instance.
 NullConfig = (
@@ -152,7 +152,7 @@ NullConfig = (
     | CircularShiftNull
     | JitterNull
     | IntervalJitterNull
-    | ISIDitherNull
+    | AdaptiveDitherNull
 )
 #: A null model: one of the config classes or its name string.
 NullModel = NullName | NullConfig
@@ -165,7 +165,7 @@ _NULL_MODELS: dict[str, type] = {
     "circular_shift": CircularShiftNull,
     "jitter": JitterNull,
     "interval_jitter": IntervalJitterNull,
-    "isi_dither": ISIDitherNull,
+    "adaptive_dither": AdaptiveDitherNull,
 }
 
 
@@ -384,10 +384,13 @@ def null_prep(
             ),
         )
 
-    if isinstance(null, ISIDitherNull):
+    if isinstance(null, AdaptiveDitherNull):
         return NullPrep(
-            "isi_dither", t1, t2, scale, start, stop, span, was_int,
-            (_isi_dither_bounds(t1, start, stop), _isi_dither_bounds(t2, start, stop)),
+            "adaptive_dither", t1, t2, scale, start, stop, span, was_int,
+            (
+                _adaptive_dither_bounds(t1, start, stop),
+                _adaptive_dither_bounds(t2, start, stop),
+            ),
         )
 
     # JitterNull is the only remaining null model.
@@ -556,7 +559,7 @@ class SurrogateStream:
             mat1 = _jitter_chunk(rows, prep.t1, start, span, window, rng)
             mat2 = _jitter_chunk(rows, prep.t2, start, span, window, rng)
             return SurrogateDraw(mat1, None, mat2, None)
-        if prep.method in ("interval_jitter", "isi_dither"):
+        if prep.method in ("interval_jitter", "adaptive_dither"):
             (lo1, hi1), (lo2, hi2) = prep.params
             mat1 = _bounded_chunk(rows, lo1, hi1, start, stop, rng)
             mat2 = _bounded_chunk(rows, lo2, hi2, start, stop, rng)
