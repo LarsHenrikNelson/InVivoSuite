@@ -48,6 +48,7 @@ from .core import (
     TARGET_BYTES,
     CircularShiftNull,
     ISIShuffleNull,
+    NullConfig,
     NullModel,
     NullName,
     NullPrep,
@@ -64,7 +65,7 @@ from .core import (
     support_from_prep,
     warn_limited_support,
 )
-from .jitter import JitterNull
+from .jitter import ISIDitherNull, IntervalJitterNull, JitterNull
 from .significance import (
     CSMTail,
     SignificanceResult,
@@ -76,8 +77,11 @@ from .significance import (
 __all__ = [
     "CSMTail",
     "CircularShiftNull",
+    "ISIDitherNull",
     "ISIShuffleNull",
+    "IntervalJitterNull",
     "JitterNull",
+    "NullConfig",
     "NullModel",
     "NullName",
     "NullPrep",

@@ -32,7 +32,10 @@ from invivosuite.functions.spike_functions.synthetic_spike_train import (
 DT = 0.02
 START = 0.0
 STOP = 100.0
-METHODS = ("poisson", "isi_shuffle", "circular_shift", "jitter")
+METHODS = (
+    "poisson", "isi_shuffle", "circular_shift", "jitter", "interval_jitter",
+    "isi_dither",
+)
 
 
 def _two_trains(seed: int = 11):

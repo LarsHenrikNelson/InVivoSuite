@@ -1,8 +1,8 @@
-# Structure-aware surrogate nulls (interval jitter, joint-ISI dither, operational-time dither, pattern jitter, point-process GLM)
+# Structure-aware surrogate nulls (interval jitter, ISI dither, joint-ISI dither, operational-time dither, pattern jitter, point-process GLM)
 
-Status: unscheduled
+Status: in flight (Phases 0-1 done)
 Depends on: surrogate-module
-Next: Phase 0 (unscheduled — start only when asked)
+Next: Phase 2 (joint-ISI dithering)
 
 ## Motivation
 
@@ -33,35 +33,47 @@ without new statistics code.
 
 ## Phases
 
-- [ ] **Phase 0 — extension conventions.** Write the recipe for adding a null
-      into the `functions/surrogates/` docstrings: config NamedTuple with
-      `None`-fallback attributes → `_NULL_MODELS` entry (name string + class)
-      → `null_prep` branch returning per-null `params` → chunk builder
-      vectorized across rows → `support_from_prep` rule (all five new nulls
-      have continuous support, so inf). Existing branches' random consumption
-      must not change: `tests/data/sttc_surrogate_baselines.npz` stays
-      bit-identical and the scalar generators in `synthetic_spike_train.py`
-      remain deliberately un-unified.
-      *Acceptance:* dispatch tests for the new names (accepted strings,
-      rejected unknowns, config pass-through); full suite + ruff green with
-      the baseline fixture untouched.
-- [ ] **Phase 1 — interval-based jittering (`IntervalJitterNull`, name
-      `isi_dither`).** Each spike is displaced by a uniform draw within the
-      free interval bounded by the midpoints to its neighboring spikes (first
-      and last spikes use the window edge), so trains stay sorted by
-      construction. Spike count and order are exactly preserved and the ISI
-      histogram is preserved to within half a neighboring ISI, while
-      coincidences below the local ISI scale are destroyed — the middle
-      ground between `JitterNull` (destroys local ISI structure) and
-      `ISIShuffleNull` (destroys order and rate co-modulation). Vectorizes
-      like `_jitter_chunk` with per-spike bounds. Interpretation to confirm
-      at scheduling (see Notes).
-      *Acceptance:* count/order/within-window invariants; ISI-histogram
-      distance vs uniform jitter at matched windows on bursty synthetic
-      trains; STTC level sims under independence (<= 8 rejects in 60 sims at
-      alpha = 0.05) and power against planted synchrony; burst flagship:
-      trains whose STTC elevation is burst-driven are not flagged (unlike
-      the poisson/uniform-jitter nulls).
+- [x] **Phase 0 — extension conventions.** `functions/surrogates.py` was
+      first split into a package (`core.py`: registry, `null_prep`,
+      `SurrogateStream`, support, plus the renewal/ISI-shuffle/
+      circular-shift nulls; `jitter.py`: the jitter family;
+      `significance.py`: p-value + CSM test), with every public name
+      re-exported from `surrogates/__init__.py` so imports are unchanged.
+      The recipe for adding a null (config -> `_NULL_MODELS`/`NullName`/
+      `NullConfig` -> `null_prep` branch -> row-vectorized chunk builder ->
+      `support_from_prep` rule -> consumer kernel tag) is the package
+      docstring. The STTC consumer selects its kernel by matrix layout
+      (`_FIXED_WIDTH_NULLS`), so a fixed-width null is one set entry.
+      *Acceptance:* `tests/test_jitter_nulls.py` dispatch tests (names ==
+      configs bit-identical, config pass-through, foreign kwargs and invalid
+      widths rejected; unknown names covered by the existing tests); full
+      suite, ruff and ty green with `sttc_surrogate_baselines.npz` untouched
+      (`test_seeded_outputs_bit_identical_to_pre_refactor_api` passes).
+- [x] **Phase 1 — interval-based jittering.** Shipped as two nulls in
+      `surrogates/jitter.py`, sharing one builder (`_bounded_chunk`: each
+      spike uniform between precomputed per-spike bounds, clipped, sorted):
+      (a) `IntervalJitterNull` (`interval_jitter`, Harrison & Geman 2009 /
+      Amarasingham et al. 2012): bins of `width` anchored at `start` (last
+      bin truncated at `stop`), each spike redrawn within its bin; per-bin
+      counts exact; `width=None` falls back to `default_jitter_window` (STTC
+      `4 * dt`). (b) `ISIDitherNull` (`isi_dither`): each spike redrawn
+      within +/- half its *smaller* adjacent ISI (window edge for the
+      first/last spike) — order and count exact, zero-mean displacement,
+      surrogate ISI in `[0, 2 * ISI]`. The STTC gets both via `null=`; both
+      report infinite support. The PPC still accepts only circular shift.
+      *Acceptance* (`tests/test_jitter_nulls.py`, 15 tests, ~12 s):
+      per-bin counts preserved for every row incl. a spike at exactly
+      `stop` and a truncated last bin; ISI-dither bounds/order/ISI-range/
+      zero-mean invariants; on bursty trains (observed short-ISI fraction
+      0.82) the ISI dither keeps it within 0.02 while uniform and interval
+      jitter at 50 ms lose > 0.2; level on 60 independent bursty pairs
+      <= 8 rejects for both; power 8/8 on planted +/- 1 ms synchrony and
+      p = 2/201 on identical trains; burst flagship (co-timed bursts,
+      independent fine timing, 60 pairs): ISI dither rejects at the
+      nominal level (4/60 in the tuning run, test bound <= 8) while Poisson
+      and uniform jitter reject >= 11/12. Both nulls also joined the shared
+      parametrized STTC checks (centered null, synchrony, unit invariance,
+      seeded reproducibility) in `tests/test_sttc_surrogates.py`.
 - [ ] **Phase 2 — joint-ISI dithering (`JointISINull`, name `joint_isi`).**
       Build the joint histogram of successive ISI pairs `(ISI_i, ISI_i+1)`
       (truncated, optionally sqrt-transformed per Gerstein 2004, smoothed
@@ -133,16 +145,29 @@ without new statistics code.
   14:325-346 (time-rescaling theorem + KS GoF); Truccolo, Eden, Fellows,
   Donoghue & Kass (2005), J Neurophysiol 93:1074-1089 and Pillow et al.
   (2008), Nature 454:995-999 (point-process GLM fitting and simulation).
-- Open questions to settle at scheduling: (a) `isi_dither` vs
-  `interval_jitter` as the Phase 1 name (the Louis et al. term is "ISI
-  dither"; the jitter-method literature says "interval jitter"; `isi_shuffle`
-  is already taken); (b) a canonical citation and precise definition for
+- Phase 1 naming/definition (settled 2026-12-18): the draft definition
+  (uniform between the *midpoints* to the neighbors) was neither published
+  interval jitter nor the Louis et al. ISI dither, so both readings ship:
+  `interval_jitter` is the published Harrison-Geman method, `isi_dither`
+  the ISI-adaptive one. The midpoint bounds were replaced by symmetric
+  +/- half-the-smaller-ISI bounds after prototyping: a burst's edge spikes
+  have one long neighbor ISI, so midpoint bounds let them drift by half the
+  inter-burst gap (biased outward) — the short-ISI fraction fell from 0.82
+  to 0.48, *worse* than uniform 50 ms jitter (0.55), and the burst
+  flagship was flagged 20/20. The symmetric bounds keep 0.815 and flag it
+  0/20. The name `isi_dither` is ours; the docstring warns it is not the
+  joint-ISI dither of Gerstein/Louis et al.
+- Open questions to settle at scheduling: (b) a canonical citation and precise definition for
   pattern jitter — the spike-centered-jitter critique literature and the
   NEUROSTR robustness methods are the closest references so far; (c) GLM bin
   size, penalty, history basis and covariate set.
 - The five methods are independent phases; each lands standalone with the
   suite green. Phases 1-3 share the ISI-machinery theme and are cheapest to
   schedule together.
+- `interval_jitter` with a width above the burst duration scatters bursts
+  over their bin (at the STTC default width 4 * dt = 20 ms it flags the burst flagship 60/60): it
+  conditions on binned rate, not on ISI structure. Use `isi_dither` (or
+  the later Phase 2-4 nulls) when bursts must survive.
 - All new nulls have continuous support, so `warn_limited_support` never
   fires for them; `sttc_methods.surrogate_support` just reports inf.
 - Only the GLM phase can pull in new fitting code paths (`statsmodels` is

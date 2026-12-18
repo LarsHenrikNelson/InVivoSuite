@@ -6,7 +6,9 @@ from numba import njit, prange
 from ..surrogates import (
     CSMTail as _CSMTail,
     CircularShiftNull,
+    ISIDitherNull,
     ISIShuffleNull,
+    IntervalJitterNull,
     JitterNull,
     NullModel,
     NullName,
@@ -27,7 +29,9 @@ from ..surrogates import (
 
 __all__ = [
     "CircularShiftNull",
+    "ISIDitherNull",
     "ISIShuffleNull",
+    "IntervalJitterNull",
     "JitterNull",
     "NullModel",
     "NullName",
@@ -350,8 +354,9 @@ def surrogate_support(
         start (float | int): Start of the analysis window.
         stop (float | int): End of the analysis window.
         null (NullModel, optional): Null model; see ``sttc_surrogate_dist``
-            and the null config classes. "poisson" and "jitter" draw
-            continuous ensembles (unbounded support); "isi_shuffle" support
+            and the null config classes. "poisson" and the jitter family
+            ("jitter", "interval_jitter", "isi_dither") draw continuous
+            ensembles (unbounded support); "isi_shuffle" support
             is the product of the multiset permutation counts of both trains'
             IEIs; "circular_shift" support is the number of admissible
             integer shifts for integer spike times and unbounded for float
@@ -374,6 +379,12 @@ def _row_bytes(prep: NullPrep) -> int:
     if prep.method == "circular_shift":
         return 24 * prep.t2.size + 256
     return 24 * (prep.t1.size + prep.t2.size) + 256
+
+
+#: Nulls whose draws are two fixed-width (rows, n_spikes) matrices.
+_FIXED_WIDTH_NULLS = frozenset(
+    {"isi_shuffle", "jitter", "interval_jitter", "isi_dither"}
+)
 
 
 class _SurrogateStream:
@@ -405,11 +416,9 @@ class _SurrogateStream:
                 drawn.mat1, drawn.counts1, drawn.mat2, drawn.counts2,
                 dt, start, stop, out,
             )
-        elif prep.method == "isi_shuffle":
-            _sttc_rows_kernel(drawn.mat1, drawn.mat2, dt, start, stop, out)
         elif prep.method == "circular_shift":
             _sttc_shift_kernel(prep.t1, drawn.mat2, dt, start, stop, out)
-        elif prep.method == "jitter":
+        elif prep.method in _FIXED_WIDTH_NULLS:
             _sttc_rows_kernel(drawn.mat1, drawn.mat2, dt, start, stop, out)
         else:  # pragma: no cover - null_prep already rejects these
             raise ValueError(f"Unknown method '{prep.method}'.")
@@ -448,9 +457,11 @@ def sttc_surrogate_dist(
         stop (float | int): End of the analysis window.
         null (NullModel, optional): Null model for the surrogates: one of the
             config classes ``PoissonNull`` (rate-matched renewal; the
-            default), ``ISIShuffleNull``, ``CircularShiftNull`` or
-            ``JitterNull``, or the name string of one of them. The class
-            docstrings describe the models and their parameters.
+            default), ``ISIShuffleNull``, ``CircularShiftNull``,
+            ``JitterNull``, ``IntervalJitterNull`` or ``ISIDitherNull``, or
+            the name string of one of them. The class docstrings describe
+            the models and their parameters; ``JitterNull.window`` and
+            ``IntervalJitterNull.width`` default to ``4 * dt``.
             Defaults to "poisson".
         reps (int, optional): Number of surrogate pairs. Defaults to 1000.
         rng (int | np.random.Generator | None, optional): Seed or generator for

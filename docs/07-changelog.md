@@ -12,6 +12,11 @@ criteria live in `ROADMAP.md` and `roadmap/`.
 - **Example-data pipeline**: `invivosuite.examples` (pooch-based fetch of
   the pinned release assets), `tools/trim_recording.py` for reproducible
   window trims with provenance.
+- **Structure-aware jitter nulls** (`functions.surrogates`, now a package
+  with `core` / `jitter` / `significance` submodules; imports unchanged):
+  `IntervalJitterNull` (`"interval_jitter"`, Harrison-Geman per-bin
+  jitter) and `ISIDitherNull` (`"isi_dither"`, ISI-adaptive dither that
+  keeps bursts), available to the STTC via `null=`.
 
 ## 2026.05.05
 

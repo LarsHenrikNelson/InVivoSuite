@@ -5,7 +5,8 @@ preparation (``prepare_trains``), the per-null constant resolution
 (``null_prep``), the chunked generator (``SurrogateStream``) and support
 counting. The renewal (``PoissonNull``), IEI-permutation
 (``ISIShuffleNull``) and circular-shift (``CircularShiftNull``) nulls are
-defined here; the jitter family lives in ``surrogates.jitter``.
+defined here; the jitter family (``JitterNull``, ``IntervalJitterNull``,
+``ISIDitherNull``) lives in ``surrogates.jitter``.
 
 The generation code was moved verbatim from ``sttc_methods.py``, so the
 random consumption pattern (and therefore every seeded null distribution)
@@ -19,11 +20,20 @@ from typing import Literal, NamedTuple
 
 import numpy as np
 
-from .jitter import JitterNull, _jitter_chunk
+from .jitter import (
+    ISIDitherNull,
+    IntervalJitterNull,
+    JitterNull,
+    _bounded_chunk,
+    _interval_jitter_bounds,
+    _isi_dither_bounds,
+    _jitter_chunk,
+)
 
 __all__ = [
     "CircularShiftNull",
     "ISIShuffleNull",
+    "NullConfig",
     "NullModel",
     "NullName",
     "NullPrep",
@@ -131,9 +141,21 @@ class CircularShiftNull(NamedTuple):
 
 
 #: Accepted name strings for a ``null`` argument.
-NullName = Literal["poisson", "isi_shuffle", "circular_shift", "jitter"]
-#: A null model: one of the config classes above or its name string.
-NullModel = NullName | PoissonNull | ISIShuffleNull | CircularShiftNull | JitterNull
+NullName = Literal[
+    "poisson", "isi_shuffle", "circular_shift", "jitter", "interval_jitter",
+    "isi_dither",
+]
+#: A null-model config instance.
+NullConfig = (
+    PoissonNull
+    | ISIShuffleNull
+    | CircularShiftNull
+    | JitterNull
+    | IntervalJitterNull
+    | ISIDitherNull
+)
+#: A null model: one of the config classes or its name string.
+NullModel = NullName | NullConfig
 
 # Name -> config type. The names double as the internal ``NullPrep.method``
 # tags and as the accepted ``null=`` shorthand.
@@ -142,12 +164,12 @@ _NULL_MODELS: dict[str, type] = {
     "isi_shuffle": ISIShuffleNull,
     "circular_shift": CircularShiftNull,
     "jitter": JitterNull,
+    "interval_jitter": IntervalJitterNull,
+    "isi_dither": ISIDitherNull,
 }
 
 
-def as_null_model(
-    null: NullModel,
-) -> PoissonNull | ISIShuffleNull | CircularShiftNull | JitterNull:
+def as_null_model(null: NullModel) -> NullConfig:
     """Normalize a ``null`` argument to a null-model config instance."""
     if isinstance(null, str):
         if null not in _NULL_MODELS:
@@ -157,9 +179,9 @@ def as_null_model(
         return _NULL_MODELS[null]()
     if not isinstance(null, tuple(_NULL_MODELS.values())):
         raise TypeError(
-            "null must be a null-model config (PoissonNull, ISIShuffleNull, "
-            "CircularShiftNull or JitterNull) or one of its names: "
-            f"{sorted(_NULL_MODELS)}."
+            "null must be a null-model config ("
+            f"{', '.join(cls.__name__ for cls in _NULL_MODELS.values())}) "
+            f"or one of its names: {sorted(_NULL_MODELS)}."
         )
     return null
 
@@ -218,8 +240,8 @@ class NullPrep(NamedTuple):
     """Validated inputs and per-null constants for surrogate generation.
 
     Attributes:
-        method (str): Null-model tag (``poisson``, ``isi_shuffle``,
-            ``circular_shift`` or ``jitter``).
+        method (str): Null-model tag: the name string of the null (see
+            ``NullName``).
         t1, t2 (np.ndarray): Sorted float64 spike times.
         scale (float | None): The caller's dependence time scale (for the
             STTC the coincidence window ``dt``); consumers without one pass
@@ -262,7 +284,8 @@ def null_prep(
         default_min_shift (float | None, optional): Fallback for
             ``CircularShiftNull(min_shift=None)``. Defaults to None.
         default_jitter_window (float | None, optional): Fallback for
-            ``JitterNull(window=None)``. Defaults to None.
+            ``JitterNull(window=None)`` and
+            ``IntervalJitterNull(width=None)``. Defaults to None.
 
     Returns:
         NullPrep: Constants consumed by ``SurrogateStream``.
@@ -342,6 +365,29 @@ def null_prep(
         return NullPrep(
             "circular_shift", t1, t2, scale, start, stop, span, was_int,
             (lo, hi, lo_i, hi_i),
+        )
+
+    if isinstance(null, IntervalJitterNull):
+        width = default_jitter_window if null.width is None else float(null.width)
+        if width is None:
+            raise ValueError(
+                "IntervalJitterNull needs width; the caller supplied no "
+                "default_jitter_window."
+            )
+        if not width > 0:
+            raise ValueError("The interval-jitter width must be positive.")
+        return NullPrep(
+            "interval_jitter", t1, t2, scale, start, stop, span, was_int,
+            (
+                _interval_jitter_bounds(t1, start, stop, width),
+                _interval_jitter_bounds(t2, start, stop, width),
+            ),
+        )
+
+    if isinstance(null, ISIDitherNull):
+        return NullPrep(
+            "isi_dither", t1, t2, scale, start, stop, span, was_int,
+            (_isi_dither_bounds(t1, start, stop), _isi_dither_bounds(t2, start, stop)),
         )
 
     # JitterNull is the only remaining null model.
@@ -449,7 +495,7 @@ class SurrogateDraw(NamedTuple):
     Which fields are populated depends on the null model: the renewal null
     (``poisson``) returns ragged rows as ``mat``/``counts`` pairs (``mat``
     holds the full cumsum draw, ``counts`` the spikes inside the window);
-    ``isi_shuffle`` and ``jitter`` return fixed-width matrices with
+    ``isi_shuffle`` and the jitter family return fixed-width matrices with
     ``counts = None``; the circular-shift null shifts only train 2 and
     leaves ``mat1 = None`` (train 1 is kept fixed by definition).
     """
@@ -510,6 +556,11 @@ class SurrogateStream:
             mat1 = _jitter_chunk(rows, prep.t1, start, span, window, rng)
             mat2 = _jitter_chunk(rows, prep.t2, start, span, window, rng)
             return SurrogateDraw(mat1, None, mat2, None)
+        if prep.method in ("interval_jitter", "isi_dither"):
+            (lo1, hi1), (lo2, hi2) = prep.params
+            mat1 = _bounded_chunk(rows, lo1, hi1, start, stop, rng)
+            mat2 = _bounded_chunk(rows, lo2, hi2, start, stop, rng)
+            return SurrogateDraw(mat1, None, mat2, None)
         # pragma: no cover - null_prep already rejects these
         raise ValueError(f"Unknown method '{prep.method}'.")
 
@@ -525,7 +576,7 @@ def support_from_prep(prep: NullPrep) -> int | float:
         return multiset_permutations(np.diff(prep.t1)) * multiset_permutations(
             np.diff(prep.t2)
         )
-    # "poisson" and "jitter" have continuous degrees of freedom
+    # "poisson" and the jitter family have continuous degrees of freedom
     return np.inf
 
 

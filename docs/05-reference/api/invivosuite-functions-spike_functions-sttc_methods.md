@@ -6,7 +6,7 @@
 
 ### `run_P`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/spike_functions/sttc_methods.py#L44)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/spike_functions/sttc_methods.py#L48)
 
 ```python
 run_P(spk_times_1: np.ndarray, spk_times_2: np.ndarray, dt: Union[int, float]) -> tuple[int, int]
@@ -14,7 +14,7 @@ run_P(spk_times_1: np.ndarray, spk_times_2: np.ndarray, dt: Union[int, float]) -
 
 ### `run_T`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/spike_functions/sttc_methods.py#L72)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/spike_functions/sttc_methods.py#L76)
 
 ```python
 run_T(spk_train: np.ndarray, dt: Union[float, int], start: Union[float, int], stop: Union[float, int]) -> float
@@ -35,7 +35,7 @@ guarantees.
 
 ### `sttc`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/spike_functions/sttc_methods.py#L184)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/spike_functions/sttc_methods.py#L188)
 
 ```python
 sttc(spk_times_1: np.ndarray, spk_times_2: np.ndarray, dt: float | int, start: float | int, stop: float | int) -> tuple[float, int, int, int, int]
@@ -90,7 +90,7 @@ therefore always means "unmeasurable", never "uncorrelated".
 
 ### `surrogate_support`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/spike_functions/sttc_methods.py#L327)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/spike_functions/sttc_methods.py#L331)
 
 ```python
 surrogate_support(spk_times_1: np.ndarray, spk_times_2: np.ndarray, dt: float | int, start: float | int, stop: float | int, null: NullModel = 'circular_shift') -> int | float
@@ -114,7 +114,7 @@ different surrogates can yield the same coefficient.
 - **dt** (`float | int`) — Coincidence window of the STTC.
 - **start** (`float | int`) — Start of the analysis window.
 - **stop** (`float | int`) — End of the analysis window.
-- **null** (`NullModel`, default: `'circular_shift'`) — Null model; see ``sttc_surrogate_dist`` and the null config classes. "poisson" and "jitter" draw continuous ensembles (unbounded support); "isi_shuffle" support is the product of the multiset permutation counts of both trains' IEIs; "circular_shift" support is the number of admissible integer shifts for integer spike times and unbounded for float spike times. Defaults to "circular_shift".
+- **null** (`NullModel`, default: `'circular_shift'`) — Null model; see ``sttc_surrogate_dist`` and the null config classes. "poisson" and the jitter family ("jitter", "interval_jitter", "isi_dither") draw continuous ensembles (unbounded support); "isi_shuffle" support is the product of the multiset permutation counts of both trains' IEIs; "circular_shift" support is the number of admissible integer shifts for integer spike times and unbounded for float spike times. Defaults to "circular_shift".
 
 **Returns:**
 
@@ -124,7 +124,7 @@ different surrogates can yield the same coefficient.
 
 ### `sttc_surrogate_dist`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/spike_functions/sttc_methods.py#L419)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/spike_functions/sttc_methods.py#L428)
 
 ```python
 sttc_surrogate_dist(spk_times_1: np.ndarray, spk_times_2: np.ndarray, dt: float | int, start: float | int, stop: float | int, null: NullModel = 'poisson', reps: int = 1000, rng: int | np.random.Generator | None = None) -> np.ndarray
@@ -151,7 +151,7 @@ warning.
 - **dt** (`float | int`) — Coincidence window of the STTC.
 - **start** (`float | int`) — Start of the analysis window.
 - **stop** (`float | int`) — End of the analysis window.
-- **null** (`NullModel`, default: `'poisson'`) — Null model for the surrogates: one of the config classes ``PoissonNull`` (rate-matched renewal; the default), ``ISIShuffleNull``, ``CircularShiftNull`` or ``JitterNull``, or the name string of one of them. The class docstrings describe the models and their parameters. Defaults to "poisson".
+- **null** (`NullModel`, default: `'poisson'`) — Null model for the surrogates: one of the config classes ``PoissonNull`` (rate-matched renewal; the default), ``ISIShuffleNull``, ``CircularShiftNull``, ``JitterNull``, ``IntervalJitterNull`` or ``ISIDitherNull``, or the name string of one of them. The class docstrings describe the models and their parameters; ``JitterNull.window`` and ``IntervalJitterNull.width`` default to ``4 * dt``. Defaults to "poisson".
 - **reps** (`int`, default: `1000`) — Number of surrogate pairs. Defaults to 1000.
 - **rng** (`int | np.random.Generator | None`, default: `None`) — Seed or generator for the surrogates. Defaults to None.
 
@@ -161,7 +161,7 @@ warning.
 
 ### `sttc_significance`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/spike_functions/sttc_methods.py#L485)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/spike_functions/sttc_methods.py#L496)
 
 ```python
 sttc_significance(spk_times_1: np.ndarray, spk_times_2: np.ndarray, dt: float | int, start: float | int, stop: float | int, null: NullModel = 'circular_shift', alpha: float = 0.05, risk_eps: float = 0.05, max_reps: int = 10000, min_reps: int = 100, rng: int | np.random.Generator | None = None, chunk_reps: int = 128) -> SttcSignificanceResult
