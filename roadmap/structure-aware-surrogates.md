@@ -1,8 +1,8 @@
 # Structure-aware surrogate nulls (interval jitter, adaptive dither, joint-ISI dither, operational-time dither, pattern jitter, point-process GLM)
 
-Status: in flight (Phases 0-2b done)
+Status: in flight (Phases 0-3 done)
 Depends on: surrogate-module
-Next: Phase 3 (operational-time dither)
+Next: Phase 3b (joint-ISI dither in operational time) or Phase 4 (pattern jitter)
 
 ## Motivation
 
@@ -129,32 +129,39 @@ without new statistics code.
       0.002, dense level 0/30, power 8/8, identical trains p = 2/201,
       flagship mean z 1.23 (< 2.0; published 1.78) also at `dither=inf`
       (published 7.64).
-- [ ] **Phase 3 — time-rescaled (operational-time) dithering
-      (`OperationalDitherNull`, name `operational_dither`).** Operational
-      time is the integrated firing rate `u = Lambda(t)` (Louis et al. 2010,
-      after Cox & Isham 1980; the map that gives the train unit rate). The
-      paper estimates the rate from a multi-trial PSTH; here each train is
-      a single long recording, so the rate is the train's own spike train
-      smoothed with a Gaussian kernel (plus a small baseline so `Lambda` is
-      strictly increasing and invertible), built once per train at prep
-      time on a grid. Each spike is dithered uniformly in operational time
-      and mapped back by interpolation (row-vectorized NumPy, then clip to
-      the window and sort). `dither` stays a real-time width (`None` ->
-      `default_jitter_window`, STTC `4 * dt`) converted to operational
-      units as `dither * mean rate`, so a homogeneous train reduces to
-      uniform jitter while the real-time width shrinks inside bursts and
-      widens in quiet stretches. A uniform draw in `u` is not zero-mean in
-      `t` (a burst's edge spike has more real-time room outward), the
-      Phase 2b drift; if the prototype confirms it, `symmetric=True`
-      (reflect the real-time displacement with probability 1/2) is the
-      default and `symmetric=False` the published draw. The default rate
-      bandwidth is settled by prototype (fixed multiple of `dither` vs
-      KDEpy ISJ vs Silverman) on the Phase 1/2b pair sets.
-      *Acceptance:* round-trip identity with zero dither; homogeneous
-      Poisson trains match uniform jitter; ISI-structure preservation
-      benchmarks vs uniform jitter; invariants (count, window, sorted);
-      level on dense and sparse bursty pair sets, power on planted
-      synchrony, burst flagship, as Phases 1-2b.
+- [x] **Phase 3 — time-rescaled (operational-time) dithering
+      (`OperationalDitherNull`, name `operational_dither`).** Shipped in
+      `surrogates/operational.py` (plain NumPy). Operational time is the
+      integrated rate `u = Lambda(t)` (Louis et al. 2010, after Cox &
+      Isham 1980), scaled to the spike count and mixed with a 1e-3
+      baseline so it is invertible; each spike moves uniformly within
+      `+/- dither * mean rate` operational units (reflected at the window
+      edges) and is mapped back by `np.interp`, then sorted. The map is
+      built once per train at prep time. The rate profile is
+      caller-supplied per train (`rate_1` / `rate_2` = `(times, rates)`,
+      only its shape matters) - the paper's construction, where the rate
+      comes from a multi-trial PSTH; without one it is self-estimated with
+      a reflected Gaussian kernel (`bandwidth`, default `dither`), which
+      keeps bursts but is conservative. No `symmetric` option: the drift
+      it was meant to fix does not occur (Notes). `dither=None` ->
+      `default_jitter_window` (STTC `4 * dt`), `dither=0` allowed (round
+      trip). Continuous support; STTC via `null=` (one
+      `_FIXED_WIDTH_NULLS` entry). PPC still circular-shift only.
+      *Acceptance* (`tests/test_operational_dither.py`, 14 tests, ~4 s;
+      plus the shared parametrized checks in `tests/test_sttc_surrogates.py`):
+      zero dither is the identity (atol 1e-9, supplied and self-estimated);
+      invariants (count, window incl. spikes on both edges, sorted); a
+      constant supplied rate gives uniform `+/- dither` jitter (KS);
+      a supplied 15 ms-bump profile keeps the in-bump spike fraction
+      (0.446 vs observed 0.459) where uniform jitter of the same reach
+      drops it to 0.309; shared fast rate modulation (independent pairs
+      with common 15 ms bumps): 0/20 rejected with the supplied rate, 0/20
+      self-estimated, uniform +/- 20 ms jitter 8/20; self-estimated: bursty
+      short-ISI fraction 0.8166 vs 0.8167, Poisson displacement SD 0.12 *
+      dither (pinned, test < 0.2), dense bursty level 0/30, sparse bursty
+      0/20, power 8/8 on planted +/- 1 ms synchrony (bursty) and 8/8 with
+      the supplied rate (bump trains), identical trains p = 2/201, burst
+      flagship mean z ~1.3 (< 2.0; `bandwidth=10 * dt` > 2.5).
 - [ ] **Phase 3b — joint-ISI dither in operational time (OJISID).** The
       paper's flagship: the `joint_isi` kernel applied to the
       operational-time train (real-time fixed boundaries), then mapped
@@ -297,14 +304,37 @@ without new statistics code.
   uniform dither only (OJISID deferred to Phase 3b); symmetrize as in
   Phase 2b if the drift shows up, published draw behind
   `symmetric=False`.
+- Phase 3 design (settled 2026-12-20, after prototyping; drivers were
+  scratch scripts, numbers on the Phase 1/2b pair sets, `dither` 20 ms).
+  (1) No drift: burst spans change by <= 0.01 ms under the published
+  uniform-in-`u` draw (the self-estimated rate is centered on each
+  spike, so the local map is near-symmetric), sparse bursty level 0/20 for
+  both the published and a reflected draw - `symmetric` was dropped as
+  agreed. (2) With a self-estimated rate the bandwidth decides
+  everything, because each spike's own kernel bump dominates the local
+  rate and pins it: bw = dither keeps bursts exactly (0.817), flagship z
+  1.3, shared 15 ms bumps 0/30, but Poisson displacement SD only 0.12 *
+  dither; bw 2.5 * dither: 0.80, z 3.1; KDEpy ISJ (~75 ms on bursty, 2.7 s
+  on Poisson trains): 0.775, z 4.6, bumps 7/30; Silverman (~8 s) equals
+  uniform jitter (z 13.6, sparse level 15/20). (3) A leave-one-out rate
+  (each spike's map without its own bump; per-spike local tables, cap on
+  the real-time reach) unpins the spikes (Poisson SD 1.5-7 * dither) but
+  loses the rate calibration (shared bumps 4-10/30, no better than
+  `adaptive_dither` 6/30), clumps mildly (ISIs < 5 ms 0.027-0.031 vs
+  0.021) and runs ~10x slower: a 15 ms bump holds ~2 spikes of one
+  train, so no single-train estimate sees that rate. Rejected. (4) The
+  true rate supplied: shared bumps 0/30 (15 and 50 ms), power 8/8,
+  displacement SD 0.72-0.92 * dither - the method as published. Hence
+  caller-supplied rates with the self-estimated fallback (user decision).
+  Phase 5 GLM intensities are a natural `rate_*` source.
 - Open questions to settle at scheduling: (b) a canonical citation and precise definition for
   pattern jitter — the spike-centered-jitter critique literature and the
   NEUROSTR robustness methods are the closest references so far; (c) GLM bin
   size, penalty, history basis and covariate set.
 - The five methods are independent phases; each lands standalone with the
   suite green. Phases 1-3 share the ISI-machinery theme and are cheapest to
-  schedule together. Phase 3 can reuse the `joint_isi` prep pattern (per-train
-  constants in a NamedTuple, numba row kernel with pre-drawn uniforms).
+  schedule together. Phase 3b composes the Phase 3 map (`OperationalPrep`)
+  with the `joint_isi` kernel.
 - `interval_jitter` with a width above the burst duration scatters bursts
   over their bin (at the STTC default width 4 * dt = 20 ms it flags the burst flagship 60/60): it
   conditions on binned rate, not on ISI structure. Use `adaptive_dither` (or
