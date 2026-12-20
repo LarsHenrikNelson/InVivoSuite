@@ -19,7 +19,12 @@ criteria live in `ROADMAP.md` and `roadmap/`.
   keeps bursts), available to the STTC via `null=`.
 - **Joint-ISI dither null** (`JointISINull`, `"joint_isi"`): spikes move
   along constant-sum ISI lines weighted by the smoothed joint ISI density
-  (log-ISI grid), preserving serial ISI correlations and bursts.
+  (log-ISI grid), preserving serial ISI correlations and bursts. The
+  default draw is symmetrized (`symmetric=True`: half-room window and a
+  random reflection, so displacements are exactly zero-mean), which keeps
+  the null calibrated on sparse bursty units; `symmetric=False` is the
+  published method (Gerstein 2004; Louis et al. 2010), which fits the
+  joint ISI histogram more closely but is anti-conservative there.
 
 ## 2026.05.05
 

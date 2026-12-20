@@ -20,7 +20,9 @@ Submodules:
   nulls.
 - ``jitter`` - the jitter family (spike-preserving displacement nulls).
 - ``joint_isi`` - the joint-ISI dither (``JointISINull``), which moves
-  spikes along constant-sum ISI lines weighted by the joint ISI density.
+  spikes along constant-sum ISI lines weighted by the joint ISI density
+  (symmetrized displacements by default; ``symmetric=False`` is the
+  published method).
 - ``significance`` - ``surrogate_p_value`` and ``sequential_mc_test``.
 
 Every public name is re-exported here, so

@@ -419,7 +419,7 @@ def null_prep(
             preps.append(
                 joint_isi_prep(
                     times, dither, float(null.sigma), bool(null.use_sqrt),
-                    bool(null.cutoff),
+                    bool(null.cutoff), bool(null.symmetric),
                 )
             )
         return NullPrep(

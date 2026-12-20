@@ -16,7 +16,8 @@ the neighbors of every moving spike fixed, so all rows are independent and
 the generation vectorizes across rows (a numba kernel, ``prange`` over
 rows).
 
-Two deliberate departures from elephant:
+Three deliberate departures from elephant (the first two always apply,
+the third is the ``symmetric`` default and can be switched off):
 
 - The histogram lives on a *log-ISI* grid spanning the observed ISIs
   instead of a linear grid truncated at a fixed ISI (elephant: 100 ms, with
@@ -32,6 +33,22 @@ Two deliberate departures from elephant:
   exactly proportional to the log-grid density ``q(log a, log b)``, so a
   uniform ``x`` grid with the histogram's bin width samples the line
   accurately near both ends (a spike close to either neighbor).
+- Symmetrized displacements (``symmetric=True``): each spike's window is
+  centered on it, ``+/- min(dither, (ISI_left - floor) / 2,
+  (ISI_right - floor) / 2)`` with ``floor`` the dead time (the minimum
+  observed ISI with ``cutoff``, else 0; the first and last spikes use the
+  window edge for the missing ISI), the line density is sampled inside it
+  and the draw is reflected about the spike with probability 1/2. The
+  displacement is then exactly symmetric about zero, as in
+  ``AdaptiveDitherNull``. The published draw (``symmetric=False``) moves
+  every spike toward the modes of the smoothed density; summed over a
+  train this drift is not zero (the train is not in equilibrium under its
+  own smoothed density, and the dead-time clipping is one-sided for a
+  burst's edge spikes), so it widens every burst by a fraction of a
+  millisecond. On sparse bursty units the STTC null spread is almost only
+  tile coverage, and that drift alone rejects independent pairs (22/40 vs
+  0/40 symmetrized). The price is a looser joint-ISI fit (see
+  ``roadmap/structure-aware-surrogates.md``, Phase 2b).
 """
 
 import math
@@ -60,6 +77,12 @@ class JointISINull(NamedTuple):
     first (odd neighbors fixed), then odd-indexed spikes (dithered even
     neighbors fixed). The first and last spikes have a single ISI and are
     dithered uniformly within ``dither``, the window and their neighbor.
+    By default (``symmetric=True``) the displacement is symmetrized: the
+    window is centered on the spike, ``+/- min(dither, (ISI_left -
+    floor) / 2, (ISI_right - floor) / 2)`` (the window edge stands in for
+    the missing ISI of the first/last spike, ``floor`` is the dead time
+    with ``cutoff``, else 0), and the joint-ISI draw inside it is
+    reflected about the spike with probability 1/2.
 
     Preserved: spike count and order exactly, the joint ISI distribution
     (and with it the ISI marginal, serial ISI correlations and burst shape)
@@ -70,12 +93,19 @@ class JointISINull(NamedTuple):
     when the coincidence window (for the STTC ``dt``) exceeds the
     within-burst ISI, synchrony at that scale cannot be detected.
 
-    Known limitation: on sparse bursty trains (few chance coincidences) the
-    draws, which follow the smoothed population density rather than each
-    spike's own position, slightly bias the burst span and with it the
-    STTC tile coverage, and the null is anti-conservative there; prefer
-    ``AdaptiveDitherNull`` for such units (see
-    ``roadmap/structure-aware-surrogates.md``).
+    The symmetrization is an InVivoSuite departure from the published
+    method (Gerstein 2004; Louis et al. 2010; elephant), which draws
+    within ``+/- dither`` clipped at the dead time next to either neighbor
+    (``symmetric=False``, kept to reproduce that method). The published
+    draw pulls spikes toward the modes of the smoothed density with a net
+    drift that widens every burst slightly; on sparse bursty trains (few
+    chance coincidences) the STTC null spread is almost only tile coverage
+    and that drift makes the null anti-conservative (22/40 independent
+    pairs rejected vs 0/40 symmetrized). The cost is a looser joint-ISI
+    fit: on a serially correlated train the joint-ISI total variation is
+    about 0.10 instead of 0.03, and the lag-1 log-ISI correlation 0.79
+    instead of 0.85 (observed 0.87; ``AdaptiveDitherNull`` 0.34 and 0.43;
+    see ``roadmap/structure-aware-surrogates.md``, Phase 2b).
 
     The histogram is built on a log-ISI grid (see the module docstring for
     why this departs from elephant's linear, truncated grid), so ``sigma``
@@ -84,11 +114,13 @@ class JointISINull(NamedTuple):
     Attributes:
         dither (float | None): Maximum displacement of a spike; ``None``
             falls back to the caller's jitter default (for the STTC
-            ``4 * dt``). Keep it below the gaps between bursts: ``np.inf``
-            lets each spike range over the whole interval between its
-            neighbors, and a burst's edge spike then jumps to the matching
-            ``(short, long)`` mode at the end of the *previous* burst,
-            dissolving the bursts. Defaults to None.
+            ``4 * dt``). With ``symmetric=False`` keep it below the gaps
+            between bursts: ``np.inf`` lets each spike range over the
+            whole interval between its neighbors, and a burst's edge spike
+            then jumps to the matching ``(short, long)`` mode at the end of
+            the *previous* burst, dissolving the bursts (the symmetrized
+            window is bounded by the shorter ISI instead). Defaults to
+            None.
         sigma (float): Gaussian smoothing bandwidth of the joint histogram
             in natural-log ISI units. Defaults to 0.15.
         use_sqrt (bool): Take the square root of the histogram counts
@@ -97,12 +129,21 @@ class JointISINull(NamedTuple):
         cutoff (bool): Keep every surrogate ISI at or above the minimum
             observed ISI of the train, so a dead time survives the
             smoothing (elephant's ``cutoff``). Defaults to True.
+        symmetric (bool): Symmetrize each displacement: center the window
+            on the spike (at most half the room to either neighbor, less
+            the dead time, or to the window edge) and reflect the draw
+            about the spike with probability 1/2, so displacements are
+            exactly zero-mean. ``False`` reproduces the published method
+            (bit-identical to the draws made before this option existed),
+            which fits the joint-ISI histogram more closely but is
+            anti-conservative on sparse bursty trains. Defaults to True.
     """
 
     dither: float | None = None
     sigma: float = 0.15
     use_sqrt: bool = False
     cutoff: bool = True
+    symmetric: bool = True
 
 
 class JointISIPrep(NamedTuple):
@@ -117,6 +158,7 @@ class JointISIPrep(NamedTuple):
         bin_width (float): Bin width of the log-ISI grid.
         dither (float): Maximum displacement.
         min_isi (float): Hard lower bound on every surrogate ISI.
+        symmetric (bool): Symmetrize the displacements (see ``JointISINull``).
     """
 
     times: np.ndarray
@@ -125,10 +167,16 @@ class JointISIPrep(NamedTuple):
     bin_width: float
     dither: float
     min_isi: float
+    symmetric: bool = True
 
 
 def joint_isi_prep(
-    times: np.ndarray, dither: float, sigma: float, use_sqrt: bool, cutoff: bool
+    times: np.ndarray,
+    dither: float,
+    sigma: float,
+    use_sqrt: bool,
+    cutoff: bool,
+    symmetric: bool = True,
 ) -> JointISIPrep:
     """Build the smoothed log joint-ISI grid of one sorted train."""
     isi = np.diff(times)
@@ -148,7 +196,7 @@ def joint_isi_prep(
     grid = gaussian_filter(hist, sigma / bin_width, mode="constant")
     return JointISIPrep(
         times, np.ascontiguousarray(grid), log_lo, bin_width, float(dither),
-        min_isi,
+        min_isi, bool(symmetric),
     )
 
 
@@ -165,7 +213,7 @@ def _joint_isi_chunk(rows, prep, start, stop, rng):
     out = np.empty_like(u)
     _joint_isi_kernel(
         prep.times, u, prep.grid, prep.log_lo, prep.bin_width, prep.dither,
-        prep.min_isi, start, stop, out,
+        prep.min_isi, prep.symmetric, start, stop, out,
     )
     return out
 
@@ -230,9 +278,20 @@ def _line_draw(prev, a_lo, a_hi, s, u, grid, log_lo, bin_width, cum):
 
 @njit(cache=True, parallel=True)
 def _joint_isi_kernel(
-    times, u, grid, log_lo, bin_width, dither, min_isi, start, stop, out
+    times, u, grid, log_lo, bin_width, dither, min_isi, symmetric, start,
+    stop, out,
 ):
-    """Even/odd joint-ISI dither of ``times``, one row of ``out`` per draw."""
+    """Even/odd joint-ISI dither of ``times``, one row of ``out`` per draw.
+
+    Published window (``symmetric=False``): ``+/- dither`` clipped at the
+    bounds (window edge, neighbor plus dead time), draw from the line
+    density. Symmetrized (``symmetric=True``): window ``+/- w`` with ``w``
+    the smallest of ``dither`` and half the room to either bound; the line
+    density is drawn inside it and reflected about the spike with
+    probability 1/2 (the top bit of the spike's uniform decides, the
+    remaining bits drive the draw), so the displacement is exactly
+    symmetric about zero.
+    """
     rows, n = u.shape
     for r in prange(rows):  # ty: ignore[not-iterable]
         cum = np.empty(_MAX_LINE_STEPS)
@@ -242,29 +301,45 @@ def _joint_isi_kernel(
         for parity in range(2):
             for i in range(parity, n, 2):
                 t = row[i]
-                if n == 1:
-                    lo = max(t - dither, start)
-                    hi = min(t + dither, stop)
-                    row[i] = lo + u[r, i] * (hi - lo)
-                elif i == 0:
-                    lo = max(t - dither, start)
-                    hi = min(t + dither, row[1] - min_isi)
-                    row[i] = lo + u[r, i] * max(hi - lo, 0.0)
-                elif i == n - 1:
-                    lo = max(t - dither, row[i - 1] + min_isi)
-                    hi = min(t + dither, stop)
+                if i == 0 or i == n - 1:
+                    # a single ISI: uniform between the bounds
+                    lo_bound = start if i == 0 else row[i - 1] + min_isi
+                    hi_bound = stop if i == n - 1 else row[i + 1] - min_isi
+                    if symmetric:
+                        w = max(
+                            min(dither, 0.5 * (t - lo_bound), 0.5 * (hi_bound - t)),
+                            0.0,
+                        )
+                        lo = t - w
+                        hi = t + w
+                    else:
+                        lo = max(t - dither, lo_bound)
+                        hi = min(t + dither, hi_bound)
                     row[i] = lo + u[r, i] * max(hi - lo, 0.0)
                 else:
                     prev = row[i - 1]
                     s = row[i + 1] - prev
                     a = t - prev
-                    a_lo = max(a - dither, min_isi)
-                    a_hi = min(a + dither, s - min_isi)
-                    if a_hi > a_lo:
-                        row[i] = _line_draw(
-                            prev, a_lo, a_hi, s, u[r, i], grid, log_lo,
-                            bin_width, cum,
-                        )
+                    if symmetric:
+                        w = min(dither, 0.5 * (a - min_isi), 0.5 * (s - a - min_isi))
+                        if w > 0.0:
+                            flip = u[r, i] >= 0.5
+                            uu = 2.0 * u[r, i] - (1.0 if flip else 0.0)
+                            new = _line_draw(
+                                prev, a - w, a + w, s, uu, grid, log_lo,
+                                bin_width, cum,
+                            )
+                            if flip:
+                                new = 2.0 * t - new
+                            row[i] = min(max(new, t - w), t + w)
+                    else:
+                        a_lo = max(a - dither, min_isi)
+                        a_hi = min(a + dither, s - min_isi)
+                        if a_hi > a_lo:
+                            row[i] = _line_draw(
+                                prev, a_lo, a_hi, s, u[r, i], grid, log_lo,
+                                bin_width, cum,
+                            )
         # rounding can push a draw an ulp outside its bounds
         for i in range(n):
             row[i] = min(max(row[i], start), stop)
