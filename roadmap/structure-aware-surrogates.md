@@ -1,8 +1,8 @@
 # Structure-aware surrogate nulls (interval jitter, adaptive dither, joint-ISI dither, operational-time dither, pattern jitter, point-process GLM)
 
-Status: in flight (Phases 0-2 done)
+Status: in flight (Phases 0-2b done)
 Depends on: surrogate-module
-Next: Phase 2b (observed-anchored joint-ISI dither), then Phase 3
+Next: Phase 3 (operational-time dither)
 
 ## Motivation
 
@@ -100,26 +100,35 @@ without new statistics code.
       p = 2/201 on identical trains; burst flagship 13-14/60 flagged with
       CSM (seeds 4/7/8) vs adaptive dither 4/60 — see Notes; the test
       asserts the cheaper mean-z form (< 2.5; `dither=inf` > 5).
-- [ ] **Phase 2b — observed-anchored joint-ISI dither (follow-up to
-      Phase 2).** `joint_isi` is anti-conservative on sparse bursty units
-      (see Notes, "Sparse units"): its draws come from the smoothed
-      population density, which shifts the burst span — and with it the
-      STTC tile coverage — by 1-2 null SDs, and on sparse trains the null
-      spread collapses to that coverage term. Prototype a variant whose
-      draws are re-centered on each spike's own observed position
-      (e.g. use the conditional line density as a *shape* around the
-      observed `x = log(a / b)` rather than as an absolute density, or
-      symmetrize the draw so the displacement is zero-mean like
-      `adaptive_dither`), keeping the joint-ISI preservation. Ship it
-      either as an argument of `JointISINull` (e.g. `anchored: bool`) or
-      as a new null; decide by whether the dense-train behavior must stay
-      bit-identical to the current `joint_isi` (then a flag defaulting to
-      the current behavior, or a new name) or the anchored form simply
-      replaces it as the default.
-      *Acceptance:* `test_joint_isi_level_on_sparse_bursty_trains` passes
-      (remove its strict `xfail`; currently 12/20 rejects, bound <= 4);
-      the Phase 2 checks still hold (joint-ISI TV, lag-1 correlation,
-      bursty short-ISI fraction, dense level/power, flagship mean z).
+- [x] **Phase 2b — symmetrized joint-ISI dither (follow-up to Phase 2).**
+      `JointISINull` gained `symmetric: bool = True`. Symmetrized draw:
+      each spike's window is centered on it, `+/- min(dither, (ISI_left -
+      floor) / 2, (ISI_right - floor) / 2)` (`floor` = dead time with
+      `cutoff`, else 0; the window edge stands in for the first/last
+      spike's missing ISI); the line density is sampled inside it and the
+      draw is reflected about the spike with probability 1/2 (top bit of
+      the spike's uniform, so rng consumption is unchanged), making every
+      displacement exactly zero-mean. `symmetric=False` is the published
+      method, kept bit-identical to Phase 2 for reproducibility (user
+      decision: departures from the literature ship behind a flag; the
+      calibrated form is the default). Root cause and rejected designs in
+      Notes ("Phase 2b design").
+      *Acceptance* (`tests/test_joint_isi_null.py`, 20 tests, ~4 s warm):
+      `test_joint_isi_level_on_sparse_bursty_trains` passes, strict
+      `xfail` removed (0/20; 0/40 on three further sparse sets, also at
+      `sigma=0.3`, `use_sqrt`, `cutoff=False`; published 12/20 and
+      15-25/40); coverage drift gone (z of observed vs null coverage
+      -0.01 vs -1.85 published; mean edge-spike displacement 0.001 ms vs
+      -0.18/+0.14 ms, pinned by `test_symmetrized_displacements_are_zero_mean`);
+      `symmetric=False` pinned bit-identical by a fingerprint test; the
+      Phase 2 thresholds still hold for `symmetric=False` (TV 0.033,
+      lag-1 0.849). The symmetrized default cannot meet them — it trades
+      joint-ISI fidelity for calibration — and has its own thresholds:
+      TV 0.10 (< 0.14, < adaptive / 2.5), lag-1 0.79 vs observed 0.87
+      (within 0.12; adaptive 0.43), bursty short-ISI fraction within
+      0.002, dense level 0/30, power 8/8, identical trains p = 2/201,
+      flagship mean z 1.23 (< 2.0; published 1.78) also at `dither=inf`
+      (published 7.64).
 - [ ] **Phase 3 — time-rescaled (operational-time) dithering
       (`OperationalDitherNull`, name `operational_dither`).** Estimate the
       ISI density (KDEpy is already a dependency; the `_fit_iei` parametric
@@ -223,14 +232,45 @@ without new statistics code.
   difference flagged as significant. The bias scales with smoothing
   (`sigma` 0.05 / 0.15 / 0.3: 14 / 22 / 34 of 40; `use_sqrt` 22/40);
   `dither=0.005` gives 0/40 at a power cost. `adaptive_dither` survives
-  because its displacements are exactly zero-mean per spike. Pinned by a
-  strict-xfail test; fix scheduled as Phase 2b.
+  because its displacements are exactly zero-mean per spike. Fixed in
+  Phase 2b (symmetrized default); the mechanism turned out to be broader
+  than the population-density draw (next note).
+- Phase 2b design (settled 2026-12-20, after prototyping). Mechanism: the
+  published draw moves a burst's first spike earlier (-0.18 ms) and last
+  spike later (+0.14 ms) on average; the null coverage sits 1.9 null SDs
+  above the observed. Candidates, all on the same sparse sets:
+  (1) re-centering the draw on its conditional mean (9/20) and
+  (2) reflecting it with the published, clipped window (17/20) fail: the
+  correction is itself clipped at the dead time next to the short ISI;
+  (3) `cutoff=False` alone: 0/40 on one seed, 5-7/40 on another;
+  (4) a symmetric window without reflection *reverses* the drift (bursts
+  contract: +0.24 / -0.26 ms, 21-23/40): the density gradient inside the
+  window still pulls spikes toward the mode. Its first prototype showed
+  0/40 only because the train's first/last spikes were still dithered
+  uniformly over +/- 20 ms, whose coverage variance inflated the tiny
+  sparse-train null spread and masked the bias - check such end effects
+  before trusting a calibration result on sparse trains;
+  (5) Metropolis-Hastings with the smoothed density as exact stationary
+  target: one step moves only 8 % of spikes (0/40 for that reason),
+  10 steps drift *more* (33/40). The general point: the observed train is
+  not in equilibrium under its own smoothed density, so any null whose
+  draws follow that density drifts, and on sparse trains, where the STTC
+  null spread is only coverage, any drift is rejected. Only exactly
+  zero-mean displacements are calibrated there. (6) Symmetric window +
+  reflection: 0/40 everywhere, coverage z -0.01. Half the room (like
+  `adaptive_dither`) was preferred over the full room: TV 0.10 vs 0.11,
+  lag-1 0.79 vs 0.77, flagship z 1.23 vs 2.23; both 0/40. Edge spikes of
+  the train use the same symmetric rule for consistency. Shipped as the
+  default with `symmetric=False` for the published method (user decision:
+  a departure from the literature stays switchable so the published
+  effect is reproducible and the difference can be studied).
 - Burst-preserving dithers lose power when `dt` exceeds the within-burst
   ISI (inherent, not a bug): a null that keeps bursts keeps their
   coincidences. On identical sparse bursty trains (`dt` = 5 ms, burst
-  ISIs ~4 ms) `adaptive_dither` gives p = 1.0 and `joint_isi` p ~ 0.15,
-  while uniform jitter detects them. Such nulls only test synchrony finer
-  than the burst ISI; documented on both config docstrings.
+  ISIs ~4 ms) `adaptive_dither` and the symmetrized `joint_isi` give
+  p = 1.0 (5 seeds; the published `symmetric=False` 0.12-0.26), while
+  uniform jitter detects them (p = 0.01). Such nulls only test synchrony
+  finer than the burst ISI; documented on both config docstrings.
 - Open questions to settle at scheduling: (b) a canonical citation and precise definition for
   pattern jitter — the spike-centered-jitter critique literature and the
   NEUROSTR robustness methods are the closest references so far; (c) GLM bin
