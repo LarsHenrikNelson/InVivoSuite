@@ -25,6 +25,14 @@ criteria live in `ROADMAP.md` and `roadmap/`.
   the null calibrated on sparse bursty units; `symmetric=False` is the
   published method (Gerstein 2004; Louis et al. 2010), which fits the
   joint ISI histogram more closely but is anti-conservative there.
+- **Operational-time dither null** (`OperationalDitherNull`,
+  `"operational_dither"`; Louis, Gerstein, Grün & Diesmann 2010): spikes
+  are dithered uniformly in integrated-rate time, which keeps the rate
+  profile, including transients shorter than the dither that uniform
+  jitter smears into apparent synchrony. Pass each train's rate profile
+  (`rate_1` / `rate_2`, e.g. a trial-averaged PSTH) for the published
+  method; without it the rate is estimated from the train itself, which
+  keeps bursts but makes the null conservative.
 
 ## 2026.05.05
 

@@ -19,6 +19,9 @@ Submodules:
   spikes along constant-sum ISI lines weighted by the joint ISI density
   (symmetrized displacements by default; ``symmetric=False`` is the
   published method).
+- ``operational`` - the operational-time dither (``OperationalDitherNull``),
+  which dithers uniformly in integrated-rate time, keeping a (preferably
+  caller-supplied) rate profile.
 - ``significance`` - ``surrogate_p_value`` and ``sequential_mc_test``.
 
 Every public name is re-exported here, so
@@ -71,6 +74,7 @@ from .core import (
 )
 from .jitter import AdaptiveDitherNull, IntervalJitterNull, JitterNull
 from .joint_isi import JointISINull
+from .operational import OperationalDitherNull
 from .significance import (
     CSMTail,
     SignificanceResult,
@@ -91,6 +95,7 @@ __all__ = [
     "NullModel",
     "NullName",
     "NullPrep",
+    "OperationalDitherNull",
     "PoissonNull",
     "SignificanceResult",
     "SurrogateDraw",
