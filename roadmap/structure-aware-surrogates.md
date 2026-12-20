@@ -130,18 +130,36 @@ without new statistics code.
       flagship mean z 1.23 (< 2.0; published 1.78) also at `dither=inf`
       (published 7.64).
 - [ ] **Phase 3 — time-rescaled (operational-time) dithering
-      (`OperationalDitherNull`, name `operational_dither`).** Estimate the
-      ISI density (KDEpy is already a dependency; the `_fit_iei` parametric
-      fits are the alternative), build the CDF, map the train to operational
-      time `u = F(t)`, dither uniformly there, and invert by interpolation.
-      Dithering in operational time adapts the jitter width to the local ISI
-      structure — wide where ISIs are long, narrow inside bursts —
-      approximating interval jitter without per-spike bookkeeping. The
-      transform runs once per train at prep time; the chunk builder stays
-      row-vectorized.
-      *Acceptance:* round-trip identity with zero dither; ISI-structure
-      preservation benchmarks vs uniform jitter; invariants and level/power
-      sims as Phase 1.
+      (`OperationalDitherNull`, name `operational_dither`).** Operational
+      time is the integrated firing rate `u = Lambda(t)` (Louis et al. 2010,
+      after Cox & Isham 1980; the map that gives the train unit rate). The
+      paper estimates the rate from a multi-trial PSTH; here each train is
+      a single long recording, so the rate is the train's own spike train
+      smoothed with a Gaussian kernel (plus a small baseline so `Lambda` is
+      strictly increasing and invertible), built once per train at prep
+      time on a grid. Each spike is dithered uniformly in operational time
+      and mapped back by interpolation (row-vectorized NumPy, then clip to
+      the window and sort). `dither` stays a real-time width (`None` ->
+      `default_jitter_window`, STTC `4 * dt`) converted to operational
+      units as `dither * mean rate`, so a homogeneous train reduces to
+      uniform jitter while the real-time width shrinks inside bursts and
+      widens in quiet stretches. A uniform draw in `u` is not zero-mean in
+      `t` (a burst's edge spike has more real-time room outward), the
+      Phase 2b drift; if the prototype confirms it, `symmetric=True`
+      (reflect the real-time displacement with probability 1/2) is the
+      default and `symmetric=False` the published draw. The default rate
+      bandwidth is settled by prototype (fixed multiple of `dither` vs
+      KDEpy ISJ vs Silverman) on the Phase 1/2b pair sets.
+      *Acceptance:* round-trip identity with zero dither; homogeneous
+      Poisson trains match uniform jitter; ISI-structure preservation
+      benchmarks vs uniform jitter; invariants (count, window, sorted);
+      level on dense and sparse bursty pair sets, power on planted
+      synchrony, burst flagship, as Phases 1-2b.
+- [ ] **Phase 3b — joint-ISI dither in operational time (OJISID).** The
+      paper's flagship: the `joint_isi` kernel applied to the
+      operational-time train (real-time fixed boundaries), then mapped
+      back. Reuses the Phase 2 kernel and the Phase 3 map; scheduled after
+      Phase 3 lands (user decision 2026-12-20: uniform first).
 - [ ] **Phase 4 — pattern jitter (`PatternJitterNull`, name
       `pattern_jitter`).** Detect multi-spike patterns (bursts first, via
       `max_interval_bursts`; repeated motifs are an explicit non-goal for
@@ -175,7 +193,7 @@ without new statistics code.
 
 ## Notes
 
-- Citations: Louis, Borg-Graham & Gerstner (2010), "Surrogate spike train
+- Citations: Louis, Gerstein, Grün & Diesmann (2010), "Surrogate spike train
   generation through dithering in operational time", Front Comput Neurosci
   4:127 (operational-time dithering; its uniform/ISI/joint-ISI dither
   comparison is the backbone of Phases 1-3); Gerstein (2004), "Searching for
@@ -271,6 +289,14 @@ without new statistics code.
   p = 1.0 (5 seeds; the published `symmetric=False` 0.12-0.26), while
   uniform jitter detects them (p = 0.01). Such nulls only test synchrony
   finer than the burst ISI; documented on both config docstrings.
+- Phase 3 scheduling (settled 2026-12-20). The original draft mapped
+  spike times through the ISI-distribution CDF; that transforms
+  intervals, not times, and is not the paper's construction (which also
+  had its authors miscited as Louis, Borg-Graham & Gerstner). Decisions:
+  rate-based `Lambda(t)`; `dither` is a real-time width at the mean rate;
+  uniform dither only (OJISID deferred to Phase 3b); symmetrize as in
+  Phase 2b if the drift shows up, published draw behind
+  `symmetric=False`.
 - Open questions to settle at scheduling: (b) a canonical citation and precise definition for
   pattern jitter — the spike-centered-jitter critique literature and the
   NEUROSTR robustness methods are the closest references so far; (c) GLM bin
