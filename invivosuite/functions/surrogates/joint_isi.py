@@ -156,7 +156,10 @@ class JointISIPrep(NamedTuple):
             centers ``log_lo + (i + 0.5) * bin_width``.
         log_lo (float): Lower edge of the log-ISI grid.
         bin_width (float): Bin width of the log-ISI grid.
-        dither (float): Maximum displacement.
+        back, ahead (np.ndarray): Maximum displacement of each spike to
+            earlier / later times. Both are the scalar ``dither`` for
+            ``JointISINull``; in operational time a fixed real-time reach
+            differs per spike and direction (``OperationalJointISINull``).
         min_isi (float): Hard lower bound on every surrogate ISI.
         symmetric (bool): Symmetrize the displacements (see ``JointISINull``).
     """
@@ -165,20 +168,26 @@ class JointISIPrep(NamedTuple):
     grid: np.ndarray
     log_lo: float
     bin_width: float
-    dither: float
+    back: np.ndarray
+    ahead: np.ndarray
     min_isi: float
     symmetric: bool = True
 
 
 def joint_isi_prep(
     times: np.ndarray,
-    dither: float,
+    dither: float | tuple[np.ndarray, np.ndarray],
     sigma: float,
     use_sqrt: bool,
     cutoff: bool,
     symmetric: bool = True,
 ) -> JointISIPrep:
-    """Build the smoothed log joint-ISI grid of one sorted train."""
+    """Build the smoothed log joint-ISI grid of one sorted train.
+
+    ``dither`` is the maximum displacement of every spike, or a pair of
+    per-spike arrays (toward earlier, toward later times).
+    """
+    back, ahead = dither if isinstance(dither, tuple) else (dither, dither)
     isi = np.diff(times)
     min_isi = float(isi.min()) if cutoff else 0.0
     left, right = isi[:-1], isi[1:]
@@ -195,7 +204,9 @@ def joint_isi_prep(
         hist = np.sqrt(hist)
     grid = gaussian_filter(hist, sigma / bin_width, mode="constant")
     return JointISIPrep(
-        times, np.ascontiguousarray(grid), log_lo, bin_width, float(dither),
+        times, np.ascontiguousarray(grid), log_lo, bin_width,
+        np.full(times.size, back, dtype=np.float64),
+        np.full(times.size, ahead, dtype=np.float64),
         min_isi, bool(symmetric),
     )
 
@@ -212,8 +223,8 @@ def _joint_isi_chunk(rows, prep, start, stop, rng):
     u = rng.random((rows, prep.times.size))
     out = np.empty_like(u)
     _joint_isi_kernel(
-        prep.times, u, prep.grid, prep.log_lo, prep.bin_width, prep.dither,
-        prep.min_isi, prep.symmetric, start, stop, out,
+        prep.times, u, prep.grid, prep.log_lo, prep.bin_width, prep.back,
+        prep.ahead, prep.min_isi, prep.symmetric, start, stop, out,
     )
     return out
 
@@ -278,15 +289,16 @@ def _line_draw(prev, a_lo, a_hi, s, u, grid, log_lo, bin_width, cum):
 
 @njit(cache=True, parallel=True)
 def _joint_isi_kernel(
-    times, u, grid, log_lo, bin_width, dither, min_isi, symmetric, start,
-    stop, out,
+    times, u, grid, log_lo, bin_width, back, ahead, min_isi, symmetric,
+    start, stop, out,
 ):
     """Even/odd joint-ISI dither of ``times``, one row of ``out`` per draw.
 
-    Published window (``symmetric=False``): ``+/- dither`` clipped at the
+    Spike ``i`` may move ``back[i]`` earlier and ``ahead[i]`` later.
+    Published window (``symmetric=False``): that reach clipped at the
     bounds (window edge, neighbor plus dead time), draw from the line
     density. Symmetrized (``symmetric=True``): window ``+/- w`` with ``w``
-    the smallest of ``dither`` and half the room to either bound; the line
+    the smallest of both reaches and half the room to either bound; the line
     density is drawn inside it and reflected about the spike with
     probability 1/2 (the top bit of the spike's uniform decides, the
     remaining bits drive the draw), so the displacement is exactly
@@ -301,27 +313,28 @@ def _joint_isi_kernel(
         for parity in range(2):
             for i in range(parity, n, 2):
                 t = row[i]
+                reach = min(back[i], ahead[i])
                 if i == 0 or i == n - 1:
                     # a single ISI: uniform between the bounds
                     lo_bound = start if i == 0 else row[i - 1] + min_isi
                     hi_bound = stop if i == n - 1 else row[i + 1] - min_isi
                     if symmetric:
                         w = max(
-                            min(dither, 0.5 * (t - lo_bound), 0.5 * (hi_bound - t)),
+                            min(reach, 0.5 * (t - lo_bound), 0.5 * (hi_bound - t)),
                             0.0,
                         )
                         lo = t - w
                         hi = t + w
                     else:
-                        lo = max(t - dither, lo_bound)
-                        hi = min(t + dither, hi_bound)
+                        lo = max(t - back[i], lo_bound)
+                        hi = min(t + ahead[i], hi_bound)
                     row[i] = lo + u[r, i] * max(hi - lo, 0.0)
                 else:
                     prev = row[i - 1]
                     s = row[i + 1] - prev
                     a = t - prev
                     if symmetric:
-                        w = min(dither, 0.5 * (a - min_isi), 0.5 * (s - a - min_isi))
+                        w = min(reach, 0.5 * (a - min_isi), 0.5 * (s - a - min_isi))
                         if w > 0.0:
                             flip = u[r, i] >= 0.5
                             uu = 2.0 * u[r, i] - (1.0 if flip else 0.0)
@@ -333,8 +346,8 @@ def _joint_isi_kernel(
                                 new = 2.0 * t - new
                             row[i] = min(max(new, t - w), t + w)
                     else:
-                        a_lo = max(a - dither, min_isi)
-                        a_hi = min(a + dither, s - min_isi)
+                        a_lo = max(a - back[i], min_isi)
+                        a_hi = min(a + ahead[i], s - min_isi)
                         if a_hi > a_lo:
                             row[i] = _line_draw(
                                 prev, a_lo, a_hi, s, u[r, i], grid, log_lo,

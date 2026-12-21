@@ -124,7 +124,7 @@ Per-train constants of the joint-ISI dither (built by ``joint_isi_prep``).
 - **grid** (`np.ndarray`) — ``(n, n)`` smoothed joint density on the log-ISI grid, ``grid[i, j]`` at ``(log ISI_left, log ISI_right)`` bin centers ``log_lo + (i + 0.5) * bin_width``.
 - **log_lo** (`float`) — Lower edge of the log-ISI grid.
 - **bin_width** (`float`) — Bin width of the log-ISI grid.
-- **dither** (`float`) — Maximum displacement.
+- **back,** (`ahead (np.ndarray`) — Maximum displacement of each spike to earlier / later times. Both are the scalar ``dither`` for ``JointISINull``; in operational time a fixed real-time reach differs per spike and direction (``OperationalJointISINull``).
 - **min_isi** (`float`) — Hard lower bound on every surrogate ISI.
 - **symmetric** (`bool`) — Symmetrize the displacements (see ``JointISINull``).
 
@@ -132,10 +132,13 @@ Per-train constants of the joint-ISI dither (built by ``joint_isi_prep``).
 
 ### `joint_isi_prep`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/joint_isi.py#L173)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/joint_isi.py#L177)
 
 ```python
-joint_isi_prep(times: np.ndarray, dither: float, sigma: float, use_sqrt: bool, cutoff: bool, symmetric: bool = True) -> JointISIPrep
+joint_isi_prep(times: np.ndarray, dither: float | tuple[np.ndarray, np.ndarray], sigma: float, use_sqrt: bool, cutoff: bool, symmetric: bool = True) -> JointISIPrep
 ```
 
 Build the smoothed log joint-ISI grid of one sorted train.
+
+``dither`` is the maximum displacement of every spike, or a pair of
+per-spike arrays (toward earlier, toward later times).
