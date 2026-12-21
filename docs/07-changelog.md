@@ -33,6 +33,12 @@ criteria live in `ROADMAP.md` and `roadmap/`.
   (`rate_1` / `rate_2`, e.g. a trial-averaged PSTH) for the published
   method; without it the rate is estimated from the train itself, which
   keeps bursts but makes the null conservative.
+- **Operational-time joint-ISI dither null** (`OperationalJointISINull`,
+  `"operational_joint_isi"`; the OJISID of Louis et al. 2010): the
+  joint-ISI dither applied to the operational-time train, within a window
+  fixed in real time, so the joint ISI histogram is not mixed with the
+  rate profile. Takes the same rate profiles as `"operational_dither"`
+  and the same `symmetric` option as `"joint_isi"`.
 
 ## 2026.05.05
 

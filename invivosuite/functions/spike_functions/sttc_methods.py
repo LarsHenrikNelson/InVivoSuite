@@ -15,6 +15,7 @@ from ..surrogates import (
     NullName,
     NullPrep,
     OperationalDitherNull,
+    OperationalJointISINull,
     PoissonNull,
     SignificanceResult,
     SurrogateStream,
@@ -39,6 +40,7 @@ __all__ = [
     "NullModel",
     "NullName",
     "OperationalDitherNull",
+    "OperationalJointISINull",
     "PoissonNull",
     "SttcSignificanceResult",
     "sttc",
@@ -360,7 +362,7 @@ def surrogate_support(
         null (NullModel, optional): Null model; see ``sttc_surrogate_dist``
             and the null config classes. "poisson" and the jitter family
             ("jitter", "interval_jitter", "adaptive_dither", "joint_isi",
-            "operational_dither") draw continuous
+            "operational_dither", "operational_joint_isi") draw continuous
             ensembles (unbounded support); "isi_shuffle" support
             is the product of the multiset permutation counts of both trains'
             IEIs; "circular_shift" support is the number of admissible
@@ -390,7 +392,7 @@ def _row_bytes(prep: NullPrep) -> int:
 _FIXED_WIDTH_NULLS = frozenset(
     {
         "isi_shuffle", "jitter", "interval_jitter", "adaptive_dither",
-        "joint_isi", "operational_dither",
+        "joint_isi", "operational_dither", "operational_joint_isi",
     }
 )
 
@@ -467,11 +469,13 @@ def sttc_surrogate_dist(
             config classes ``PoissonNull`` (rate-matched renewal; the
             default), ``ISIShuffleNull``, ``CircularShiftNull``,
             ``JitterNull``, ``IntervalJitterNull``, ``AdaptiveDitherNull``,
-            ``JointISINull`` or ``OperationalDitherNull``, or the name
+            ``JointISINull``, ``OperationalDitherNull`` or
+            ``OperationalJointISINull``, or the name
             string of one of them. The class docstrings describe the models
             and their parameters; ``JitterNull.window``,
-            ``IntervalJitterNull.width``, ``JointISINull.dither`` and
-            ``OperationalDitherNull.dither`` default to ``4 * dt``.
+            ``IntervalJitterNull.width``, ``JointISINull.dither``,
+            ``OperationalDitherNull.dither`` and
+            ``OperationalJointISINull.dither`` default to ``4 * dt``.
             Defaults to "poisson".
         reps (int, optional): Number of surrogate pairs. Defaults to 1000.
         rng (int | np.random.Generator | None, optional): Seed or generator for

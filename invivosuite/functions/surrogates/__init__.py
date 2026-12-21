@@ -21,7 +21,9 @@ Submodules:
   published method).
 - ``operational`` - the operational-time dither (``OperationalDitherNull``),
   which dithers uniformly in integrated-rate time, keeping a (preferably
-  caller-supplied) rate profile.
+  caller-supplied) rate profile, and its joint-ISI counterpart
+  (``OperationalJointISINull``), which applies the ``joint_isi`` kernel to
+  the operational-time train.
 - ``significance`` - ``surrogate_p_value`` and ``sequential_mc_test``.
 
 Every public name is re-exported here, so
@@ -74,7 +76,7 @@ from .core import (
 )
 from .jitter import AdaptiveDitherNull, IntervalJitterNull, JitterNull
 from .joint_isi import JointISINull
-from .operational import OperationalDitherNull
+from .operational import OperationalDitherNull, OperationalJointISINull
 from .significance import (
     CSMTail,
     SignificanceResult,
@@ -96,6 +98,7 @@ __all__ = [
     "NullName",
     "NullPrep",
     "OperationalDitherNull",
+    "OperationalJointISINull",
     "PoissonNull",
     "SignificanceResult",
     "SurrogateDraw",

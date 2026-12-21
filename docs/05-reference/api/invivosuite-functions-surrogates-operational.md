@@ -25,11 +25,15 @@ kernel scale) - see ``OperationalDitherNull`` and
 ``roadmap/structure-aware-surrogates.md`` (Phase 3) for the measurements,
 including why a leave-one-out rate does not help.
 
+``OperationalJointISINull`` replaces the uniform draw by the joint-ISI
+dither of ``surrogates.joint_isi``, applied to the operational-time train
+within a window that is fixed in real time.
+
 ## Classes
 
 ### `OperationalDitherNull`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/operational.py#L41)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/operational.py#L47)
 
 Operational-time dither null (Louis, Gerstein, Grün & Diesmann 2010).
 
@@ -65,9 +69,57 @@ tests synchrony finer than about the bandwidth.
 - **rate_1,** (`rate_2 (tuple[np.ndarray, np.ndarray] | None`) — Rate profile of train 1 / train 2 as ``(times, rates)``: strictly increasing sample times covering ``[start, stop]`` and non-negative rates, linearly interpolated. Only the shape matters (the profile is rescaled to the spike count), so any rate unit works. ``None`` estimates the rate from the train. Defaults to None.
 - **bandwidth** (`float | None`) — Kernel SD of the self-estimated rate, used only where the matching ``rate_*`` is ``None``; ``None`` uses ``dither``. Wider kernels move spikes further but stop resolving bursts (at ``2.5 * dither`` the STTC burst flagship is already flagged). Defaults to None.
 
+### `OperationalJointISINull`
+
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/operational.py#L100)
+
+Joint-ISI dither in operational time (OJISID, Louis et al. 2010).
+
+Both trains are redrawn independently. Each train is mapped to
+operational time ``u = Lambda(t)`` exactly as in
+``OperationalDitherNull``, its spikes are moved there with the
+joint-ISI dither of ``JointISINull`` (joint histogram of the
+*operational-time* ISIs) and mapped back. The window of each spike is
+fixed in real time: no spike moves farther than ``dither``.
+
+In real time a rate change alters the ISIs, so the joint-ISI histogram
+of ``JointISINull`` mixes the rate profile with the spiking
+regularity. In operational time the rate is constant and the histogram
+describes the regularity alone.
+
+Preserved: spike count and order exactly, the rate profile that
+defines the map, and the joint distribution of successive
+operational-time ISIs up to the smoothing. Destroyed: timing finer
+than the local ISI scale, including synchrony with other trains beyond
+what the shared rate profile explains. Like any burst-preserving null
+it cannot detect synchrony at a coincidence window wider than the
+within-burst ISI.
+
+As in ``OperationalDitherNull`` the rate profile should come from
+outside the spike being dithered (``rate_1`` / ``rate_2``; the paper
+uses a PSTH over trials). Without it the rate is estimated from the
+train itself, whose kernel bumps restrain the spikes (on a 5 Hz
+Poisson train the displacement SD is about ``0.36 * dither`` at the
+default bandwidth, ``JointISINull`` gives ``0.50 * dither``).
+
+Departures from the paper: the log-ISI grid, the even/odd alternation
+and the symmetrized draw of ``JointISINull``. ``symmetric=False``
+restores the published window, which widens bursts and is
+anti-conservative on sparse bursty trains here as well.
+
+**Attributes:**
+
+- **dither** (`float | None`) — Maximum real-time displacement of a spike; ``None`` falls back to the caller's jitter default (for the STTC ``4 * dt``). Defaults to None.
+- **rate_1,** (`rate_2 (tuple[np.ndarray, np.ndarray] | None`) — Rate profile of train 1 / train 2 as ``(times, rates)``, see ``OperationalDitherNull``. ``None`` estimates the rate from the train. Defaults to None.
+- **bandwidth** (`float | None`) — Kernel SD of the self-estimated rate; ``None`` uses ``dither``. A kernel much wider than the ISIs approaches ``JointISINull``. Defaults to None.
+- **sigma** (`float`) — Smoothing bandwidth of the joint histogram in natural-log ISI units. Defaults to 0.15.
+- **use_sqrt** (`bool`) — Take the square root of the histogram counts before smoothing, as the paper does. Defaults to False.
+- **cutoff** (`bool`) — Keep every surrogate ISI at or above the minimum observed ISI, both in operational time. This is not a real-time dead time: where the supplied rate is high, a surrogate ISI can be shorter than any observed one (down to 0.44 times the minimum on trains with 15 ms rate bumps). Defaults to True.
+- **symmetric** (`bool`) — Symmetrize each displacement in operational time (see ``JointISINull``); the window is then the smaller of the two one-sided reaches. Defaults to True.
+
 ### `OperationalPrep`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/operational.py#L94)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/operational.py#L171)
 
 Per-train constants of the operational-time dither.
 
@@ -78,11 +130,22 @@ Per-train constants of the operational-time dither.
 - **u_obs** (`np.ndarray`) — Operational times of the observed spikes.
 - **width** (`float`) — Dither half-width in operational units.
 
+### `OperationalJointISIPrep`
+
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/operational.py#L307)
+
+Per-train constants of the operational-time joint-ISI dither.
+
+**Attributes:**
+
+- **joint** (`JointISIPrep`) — Joint-ISI constants of the operational-time train, with the per-spike reach of the real-time window.
+- **t_grid,** (`u_grid (np.ndarray`) — The operational-time map (see ``OperationalPrep``).
+
 ## Functions
 
 ### `operational_prep`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/operational.py#L160)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/operational.py#L253)
 
 ```python
 operational_prep(times: np.ndarray, start: float, stop: float, dither: float, rate: tuple[np.ndarray, np.ndarray] | None, bandwidth: float) -> OperationalPrep
@@ -102,3 +165,17 @@ Build the operational-time map and constants of one train.
 **Returns:**
 
 - **OperationalPrep** `OperationalPrep` — Constants consumed by ``_operational_chunk``.
+
+### `operational_joint_isi_prep`
+
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/operational.py#L322)
+
+```python
+operational_joint_isi_prep(times: np.ndarray, start: float, stop: float, dither: float, rate: tuple[np.ndarray, np.ndarray] | None, bandwidth: float, sigma: float, use_sqrt: bool, cutoff: bool, symmetric: bool) -> OperationalJointISIPrep
+```
+
+Build the map and the operational-time joint-ISI grid of one train.
+
+The window of every spike is fixed in real time (``+/- dither``), so
+its operational-time reach is ``Lambda(t) - Lambda(t - dither)``
+backward and ``Lambda(t + dither) - Lambda(t)`` forward.

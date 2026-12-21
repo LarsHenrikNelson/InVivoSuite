@@ -20,6 +20,10 @@ of its own bump, so the null is conservative (roughly a jitter of the
 kernel scale) - see ``OperationalDitherNull`` and
 ``roadmap/structure-aware-surrogates.md`` (Phase 3) for the measurements,
 including why a leave-one-out rate does not help.
+
+``OperationalJointISINull`` replaces the uniform draw by the joint-ISI
+dither of ``surrogates.joint_isi``, applied to the operational-time train
+within a window that is fixed in real time.
 """
 
 import math
@@ -28,7 +32,9 @@ from typing import NamedTuple
 import numpy as np
 from scipy.ndimage import gaussian_filter1d
 
-__all__ = ["OperationalDitherNull"]
+from .joint_isi import JointISIPrep, _joint_isi_chunk, joint_isi_prep
+
+__all__ = ["OperationalDitherNull", "OperationalJointISINull"]
 
 #: Upper bound on the grid points of a self-estimated operational-time map.
 _MAX_GRID = 2**22
@@ -89,6 +95,77 @@ class OperationalDitherNull(NamedTuple):
     rate_1: tuple[np.ndarray, np.ndarray] | None = None
     rate_2: tuple[np.ndarray, np.ndarray] | None = None
     bandwidth: float | None = None
+
+
+class OperationalJointISINull(NamedTuple):
+    """Joint-ISI dither in operational time (OJISID, Louis et al. 2010).
+
+    Both trains are redrawn independently. Each train is mapped to
+    operational time ``u = Lambda(t)`` exactly as in
+    ``OperationalDitherNull``, its spikes are moved there with the
+    joint-ISI dither of ``JointISINull`` (joint histogram of the
+    *operational-time* ISIs) and mapped back. The window of each spike is
+    fixed in real time: no spike moves farther than ``dither``.
+
+    In real time a rate change alters the ISIs, so the joint-ISI histogram
+    of ``JointISINull`` mixes the rate profile with the spiking
+    regularity. In operational time the rate is constant and the histogram
+    describes the regularity alone.
+
+    Preserved: spike count and order exactly, the rate profile that
+    defines the map, and the joint distribution of successive
+    operational-time ISIs up to the smoothing. Destroyed: timing finer
+    than the local ISI scale, including synchrony with other trains beyond
+    what the shared rate profile explains. Like any burst-preserving null
+    it cannot detect synchrony at a coincidence window wider than the
+    within-burst ISI.
+
+    As in ``OperationalDitherNull`` the rate profile should come from
+    outside the spike being dithered (``rate_1`` / ``rate_2``; the paper
+    uses a PSTH over trials). Without it the rate is estimated from the
+    train itself, whose kernel bumps restrain the spikes (on a 5 Hz
+    Poisson train the displacement SD is about ``0.36 * dither`` at the
+    default bandwidth, ``JointISINull`` gives ``0.50 * dither``).
+
+    Departures from the paper: the log-ISI grid, the even/odd alternation
+    and the symmetrized draw of ``JointISINull``. ``symmetric=False``
+    restores the published window, which widens bursts and is
+    anti-conservative on sparse bursty trains here as well.
+
+    Attributes:
+        dither (float | None): Maximum real-time displacement of a spike;
+            ``None`` falls back to the caller's jitter default (for the
+            STTC ``4 * dt``). Defaults to None.
+        rate_1, rate_2 (tuple[np.ndarray, np.ndarray] | None): Rate
+            profile of train 1 / train 2 as ``(times, rates)``, see
+            ``OperationalDitherNull``. ``None`` estimates the rate from
+            the train. Defaults to None.
+        bandwidth (float | None): Kernel SD of the self-estimated rate;
+            ``None`` uses ``dither``. A kernel much wider than the ISIs
+            approaches ``JointISINull``. Defaults to None.
+        sigma (float): Smoothing bandwidth of the joint histogram in
+            natural-log ISI units. Defaults to 0.15.
+        use_sqrt (bool): Take the square root of the histogram counts
+            before smoothing, as the paper does. Defaults to False.
+        cutoff (bool): Keep every surrogate ISI at or above the minimum
+            observed ISI, both in operational time. This is not a
+            real-time dead time: where the supplied rate is high, a
+            surrogate ISI can be shorter than any observed one (down to
+            0.44 times the minimum on trains with 15 ms rate bumps).
+            Defaults to True.
+        symmetric (bool): Symmetrize each displacement in operational time
+            (see ``JointISINull``); the window is then the smaller of the
+            two one-sided reaches. Defaults to True.
+    """
+
+    dither: float | None = None
+    rate_1: tuple[np.ndarray, np.ndarray] | None = None
+    rate_2: tuple[np.ndarray, np.ndarray] | None = None
+    bandwidth: float | None = None
+    sigma: float = 0.15
+    use_sqrt: bool = False
+    cutoff: bool = True
+    symmetric: bool = True
 
 
 class OperationalPrep(NamedTuple):
@@ -157,6 +234,22 @@ def _external_map(rate, start, stop):
     return t_grid, np.concatenate([[0.0], np.cumsum(mass)])
 
 
+def _operational_map(times, start, stop, rate, bandwidth):
+    """Strictly increasing map ``(t_grid, u_grid)`` from real to operational
+    time, scaled so that the window holds ``times.size`` operational units.
+    """
+    if rate is None:
+        t_grid, cum = _self_estimated_map(times, start, stop, bandwidth)
+    else:
+        t_grid, cum = _external_map(rate, start, stop)
+    # the baseline keeps the map invertible where the rate is zero
+    u_grid = times.size * (
+        (1.0 - _BASELINE) * cum / cum[-1]
+        + _BASELINE * (t_grid - start) / (stop - start)
+    )
+    return t_grid, u_grid
+
+
 def operational_prep(
     times: np.ndarray,
     start: float,
@@ -179,19 +272,10 @@ def operational_prep(
     Returns:
         OperationalPrep: Constants consumed by ``_operational_chunk``.
     """
-    span = stop - start
-    n = times.size
-    if rate is None:
-        t_grid, cum = _self_estimated_map(times, start, stop, bandwidth)
-    else:
-        t_grid, cum = _external_map(rate, start, stop)
-    # rescale to n operational units and mix in the baseline so the map is
-    # strictly increasing
-    u_grid = n * (
-        (1.0 - _BASELINE) * cum / cum[-1] + _BASELINE * (t_grid - start) / span
-    )
+    t_grid, u_grid = _operational_map(times, start, stop, rate, bandwidth)
     u_obs = np.interp(times, t_grid, u_grid)
-    return OperationalPrep(times, t_grid, u_grid, u_obs, dither * n / span)
+    width = dither * times.size / (stop - start)
+    return OperationalPrep(times, t_grid, u_grid, u_obs, width)
 
 
 def _operational_chunk(rows, prep, start, stop, rng):
@@ -218,3 +302,58 @@ def _operational_chunk(rows, prep, start, stop, rng):
     np.clip(mat, start, stop, out=mat)
     mat.sort(axis=1)
     return mat
+
+
+class OperationalJointISIPrep(NamedTuple):
+    """Per-train constants of the operational-time joint-ISI dither.
+
+    Attributes:
+        joint (JointISIPrep): Joint-ISI constants of the operational-time
+            train, with the per-spike reach of the real-time window.
+        t_grid, u_grid (np.ndarray): The operational-time map (see
+            ``OperationalPrep``).
+    """
+
+    joint: JointISIPrep
+    t_grid: np.ndarray
+    u_grid: np.ndarray
+
+
+def operational_joint_isi_prep(
+    times: np.ndarray,
+    start: float,
+    stop: float,
+    dither: float,
+    rate: tuple[np.ndarray, np.ndarray] | None,
+    bandwidth: float,
+    sigma: float,
+    use_sqrt: bool,
+    cutoff: bool,
+    symmetric: bool,
+) -> OperationalJointISIPrep:
+    """Build the map and the operational-time joint-ISI grid of one train.
+
+    The window of every spike is fixed in real time (``+/- dither``), so
+    its operational-time reach is ``Lambda(t) - Lambda(t - dither)``
+    backward and ``Lambda(t + dither) - Lambda(t)`` forward.
+    """
+    t_grid, u_grid = _operational_map(times, start, stop, rate, bandwidth)
+    u_obs = np.interp(times, t_grid, u_grid)
+    back = u_obs - np.interp(times - dither, t_grid, u_grid)
+    ahead = np.interp(times + dither, t_grid, u_grid) - u_obs
+    joint = joint_isi_prep(u_obs, (back, ahead), sigma, use_sqrt, cutoff, symmetric)
+    return OperationalJointISIPrep(joint, t_grid, u_grid)
+
+
+def _operational_joint_isi_chunk(rows, prep, start, stop, rng):
+    """Build one chunk of trains joint-ISI dithered in operational time.
+
+    Random consumption as in ``_joint_isi_chunk``: one uniform per spike
+    and row.
+
+    Returns:
+        np.ndarray: ``(rows, n_spikes)`` matrix of sorted surrogate trains.
+    """
+    u = _joint_isi_chunk(rows, prep.joint, 0.0, prep.u_grid[-1], rng)
+    mat = np.interp(u, prep.u_grid, prep.t_grid)
+    return np.clip(mat, start, stop, out=mat)

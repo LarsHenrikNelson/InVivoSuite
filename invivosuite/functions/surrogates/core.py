@@ -8,8 +8,8 @@ counting. The renewal (``PoissonNull``), IEI-permutation
 defined here; the jitter family (``JitterNull``, ``IntervalJitterNull``,
 ``AdaptiveDitherNull``) lives in ``surrogates.jitter``, the joint-ISI
 dither (``JointISINull``) in ``surrogates.joint_isi`` and the
-operational-time dither (``OperationalDitherNull``) in
-``surrogates.operational``.
+operational-time dithers (``OperationalDitherNull``,
+``OperationalJointISINull``) in ``surrogates.operational``.
 
 The generation code was moved verbatim from ``sttc_methods.py``, so the
 random consumption pattern (and therefore every seeded null distribution)
@@ -35,7 +35,10 @@ from .jitter import (
 from .joint_isi import JointISINull, _joint_isi_chunk, joint_isi_prep
 from .operational import (
     OperationalDitherNull,
+    OperationalJointISINull,
     _operational_chunk,
+    _operational_joint_isi_chunk,
+    operational_joint_isi_prep,
     operational_prep,
 )
 
@@ -153,6 +156,7 @@ class CircularShiftNull(NamedTuple):
 NullName = Literal[
     "poisson", "isi_shuffle", "circular_shift", "jitter", "interval_jitter",
     "adaptive_dither", "joint_isi", "operational_dither",
+    "operational_joint_isi",
 ]
 #: A null-model config instance.
 NullConfig = (
@@ -164,6 +168,7 @@ NullConfig = (
     | AdaptiveDitherNull
     | JointISINull
     | OperationalDitherNull
+    | OperationalJointISINull
 )
 #: A null model: one of the config classes or its name string.
 NullModel = NullName | NullConfig
@@ -179,6 +184,7 @@ _NULL_MODELS: dict[str, type] = {
     "adaptive_dither": AdaptiveDitherNull,
     "joint_isi": JointISINull,
     "operational_dither": OperationalDitherNull,
+    "operational_joint_isi": OperationalJointISINull,
 }
 
 
@@ -275,6 +281,16 @@ class NullPrep(NamedTuple):
     params: tuple
 
 
+def _check_joint_isi_train(times):
+    """Reject trains without a single pair of successive positive ISIs."""
+    isi = np.diff(times)
+    if np.count_nonzero((isi[:-1] > 0) & (isi[1:] > 0)) < 1:
+        raise ValueError(
+            "Joint-ISI dithering needs at least one pair of successive "
+            "positive ISIs (three distinct spikes) per train."
+        )
+
+
 def null_prep(
     trains: Trains,
     null: NullModel,
@@ -298,8 +314,9 @@ def null_prep(
             ``CircularShiftNull(min_shift=None)``. Defaults to None.
         default_jitter_window (float | None, optional): Fallback for
             ``JitterNull(window=None)``, ``IntervalJitterNull(width=None)``,
-            ``JointISINull(dither=None)`` and
-            ``OperationalDitherNull(dither=None)``. Defaults to None.
+            ``JointISINull(dither=None)``,
+            ``OperationalDitherNull(dither=None)`` and
+            ``OperationalJointISINull(dither=None)``. Defaults to None.
 
     Returns:
         NullPrep: Constants consumed by ``SurrogateStream``.
@@ -420,12 +437,7 @@ def null_prep(
             raise ValueError("The joint-ISI smoothing sigma must be positive.")
         preps = []
         for times in (t1, t2):
-            isi = np.diff(times)
-            if np.count_nonzero((isi[:-1] > 0) & (isi[1:] > 0)) < 1:
-                raise ValueError(
-                    "Joint-ISI dithering needs at least one pair of successive "
-                    "positive ISIs (three distinct spikes) per train."
-                )
+            _check_joint_isi_train(times)
             preps.append(
                 joint_isi_prep(
                     times, dither, float(null.sigma), bool(null.use_sqrt),
@@ -458,6 +470,38 @@ def null_prep(
         )
         return NullPrep(
             "operational_dither", t1, t2, scale, start, stop, span, was_int, preps
+        )
+
+    if isinstance(null, OperationalJointISINull):
+        dither = default_jitter_window if null.dither is None else float(null.dither)
+        if dither is None:
+            raise ValueError(
+                "OperationalJointISINull needs dither; the caller supplied no "
+                "default_jitter_window."
+            )
+        if not dither > 0:
+            raise ValueError("The joint-ISI dither must be positive.")
+        if not (np.isfinite(null.sigma) and null.sigma > 0):
+            raise ValueError("The joint-ISI smoothing sigma must be positive.")
+        bandwidth = dither if null.bandwidth is None else float(null.bandwidth)
+        needs_estimate = null.rate_1 is None or null.rate_2 is None
+        if needs_estimate and not (np.isfinite(bandwidth) and bandwidth > 0):
+            raise ValueError(
+                "The rate-estimate bandwidth must be positive and finite "
+                "(pass bandwidth explicitly when dither is infinite)."
+            )
+        for times in (t1, t2):
+            _check_joint_isi_train(times)
+        preps = tuple(
+            operational_joint_isi_prep(
+                times, start, stop, dither, rate, bandwidth, float(null.sigma),
+                bool(null.use_sqrt), bool(null.cutoff), bool(null.symmetric),
+            )
+            for times, rate in ((t1, null.rate_1), (t2, null.rate_2))
+        )
+        return NullPrep(
+            "operational_joint_isi", t1, t2, scale, start, stop, span, was_int,
+            preps,
         )
 
     # JitterNull is the only remaining null model.
@@ -640,6 +684,11 @@ class SurrogateStream:
             op1, op2 = prep.params
             mat1 = _operational_chunk(rows, op1, start, stop, rng)
             mat2 = _operational_chunk(rows, op2, start, stop, rng)
+            return SurrogateDraw(mat1, None, mat2, None)
+        if prep.method == "operational_joint_isi":
+            oj1, oj2 = prep.params
+            mat1 = _operational_joint_isi_chunk(rows, oj1, start, stop, rng)
+            mat2 = _operational_joint_isi_chunk(rows, oj2, start, stop, rng)
             return SurrogateDraw(mat1, None, mat2, None)
         # pragma: no cover - null_prep already rejects these
         raise ValueError(f"Unknown method '{prep.method}'.")
