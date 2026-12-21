@@ -1,8 +1,8 @@
 # Structure-aware surrogate nulls (interval jitter, adaptive dither, joint-ISI dither, operational-time dither, pattern jitter, point-process GLM)
 
-Status: in flight (Phases 0-3 done)
+Status: in flight (Phases 0-3b done)
 Depends on: surrogate-module
-Next: Phase 3b (joint-ISI dither in operational time) or Phase 4 (pattern jitter)
+Next: Phase 4 (pattern jitter)
 
 ## Motivation
 
@@ -162,11 +162,30 @@ without new statistics code.
       0/20, power 8/8 on planted +/- 1 ms synchrony (bursty) and 8/8 with
       the supplied rate (bump trains), identical trains p = 2/201, burst
       flagship mean z ~1.3 (< 2.0; `bandwidth=10 * dt` > 2.5).
-- [ ] **Phase 3b — joint-ISI dither in operational time (OJISID).** The
-      paper's flagship: the `joint_isi` kernel applied to the
-      operational-time train (real-time fixed boundaries), then mapped
-      back. Reuses the Phase 2 kernel and the Phase 3 map; scheduled after
-      Phase 3 lands (user decision 2026-12-20: uniform first).
+- [x] **Phase 3b — joint-ISI dither in operational time
+      (`OperationalJointISINull`, name `operational_joint_isi`).** The
+      paper's OJISID, shipped in `surrogates/operational.py`: the train is
+      mapped with the Phase 3 map (`_operational_map`, same `rate_1` /
+      `rate_2` / `bandwidth`), dithered there by the Phase 2 kernel on the
+      joint histogram of the operational-time ISIs, and mapped back. The
+      window is fixed in real time (`+/- dither`), so the kernel now takes
+      a per-spike reach (`back` / `ahead`) instead of one scalar; existing
+      `joint_isi` and `operational_dither` draws are bit-identical (hash
+      over 26 configs before/after). `symmetric=True` is the default as in
+      Phase 2b. Continuous support; STTC via `null=`. PPC still
+      circular-shift only.
+      *Acceptance* (`tests/test_operational_joint_isi.py`, 14 tests, ~8 s;
+      plus the shared parametrized checks in `tests/test_sttc_surrogates.py`):
+      invariants (count, order, window, `|disp| <= dither` in real time);
+      a constant supplied rate reproduces `joint_isi` draw for draw; a
+      supplied 15 ms-bump profile keeps the in-bump spike fraction at 50 ms
+      reach (0.447, published draw 0.445, observed 0.459; real-time
+      published `joint_isi` 0.370); self-estimated: TV 0.027, lag-1 0.855
+      vs 0.871, bursty short-ISI fraction 0.815 vs 0.817; level on dense
+      bursty 0/30, sparse bursty 0/20 (0/60 on three further sets), shared
+      15 ms bumps 1/20 supplied and 0/20 self-estimated; power 8/8 on
+      planted +/- 1 ms synchrony (both rate modes); burst flagship mean
+      z 1.24 (< 2.0).
 - [ ] **Phase 4 — pattern jitter (`PatternJitterNull`, name
       `pattern_jitter`).** Detect multi-spike patterns (bursts first, via
       `max_interval_bursts`; repeated motifs are an explicit non-goal for
@@ -327,14 +346,35 @@ without new statistics code.
   displacement SD 0.72-0.92 * dither - the method as published. Hence
   caller-supplied rates with the self-estimated fallback (user decision).
   Phase 5 GLM intensities are a natural `rate_*` source.
+- Phase 3b design (settled 2026-12-21; `dither` 20 ms). (1) The published
+  window still drifts in operational time: bursts widen by 0.32 ms and
+  independent sparse bursty pairs are rejected 6/20 and 27/60, vs 0/20 and
+  0/60 symmetrized (window = the smaller one-sided reach, reflection in
+  operational time; burst-span change 0.01 ms). (2) Shared 15 ms bumps, 60
+  independent pairs: supplied rate 5/60 symmetrized, 1/60 published;
+  self-estimated 2/60 symmetrized, 13/60 published; `joint_isi` 2/60
+  symmetrized, 7/60 published; uniform +/- 20 ms jitter 18/60. So the
+  supplied rate repairs the *published* draw, but the symmetrized
+  `joint_isi` already holds its level here: these sims show no level
+  advantage of `operational_joint_isi` over it. (3) The self-estimated
+  rate restrains the spikes less than in Phase 3 (Poisson displacement SD
+  0.36 * dither vs 0.12), because the window is fixed in real time; with
+  `bandwidth` far above the ISIs the null approaches `joint_isi`. (4)
+  `cutoff` acts on operational-time ISIs, so real ISIs can undercut the
+  observed minimum where the supplied rate varies (worst of 4 bump trains
+  0.44x symmetrized, 0.19x published). Accepted and documented: the paper
+  does not model refractoriness either.
+- Not scheduled: Louis et al. recommend shifting the whole train in
+  operational time (their OSHIFT) as the method of choice; no phase covers
+  it. It needs an externally supplied rate and would reuse
+  `_operational_map`.
 - Open questions to settle at scheduling: (b) a canonical citation and precise definition for
   pattern jitter — the spike-centered-jitter critique literature and the
   NEUROSTR robustness methods are the closest references so far; (c) GLM bin
   size, penalty, history basis and covariate set.
 - The five methods are independent phases; each lands standalone with the
   suite green. Phases 1-3 share the ISI-machinery theme and are cheapest to
-  schedule together. Phase 3b composes the Phase 3 map (`OperationalPrep`)
-  with the `joint_isi` kernel.
+  schedule together.
 - `interval_jitter` with a width above the burst duration scatters bursts
   over their bin (at the STTC default width 4 * dt = 20 ms it flags the burst flagship 60/60): it
   conditions on binned rate, not on ISI structure. Use `adaptive_dither` (or
