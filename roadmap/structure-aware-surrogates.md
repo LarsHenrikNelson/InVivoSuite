@@ -2,7 +2,7 @@
 
 Status: in flight (Phases 0-3b done)
 Depends on: surrogate-module
-Next: Phase 4 (pattern jitter)
+Next: Phase 3c (population rate profiles)
 
 ## Motivation
 
@@ -186,6 +186,28 @@ without new statistics code.
       15 ms bumps 1/20 supplied and 0/20 self-estimated; power 8/8 on
       planted +/- 1 ms synchrony (both rate modes); burst flagship mean
       z 1.24 (< 2.0).
+- [ ] **Phase 3c — population rate profiles for single-trial recordings.**
+      The operational-time nulls want a rate from outside the tested train;
+      long baseline recordings (~10 min, 60-300 units, no trials) have no
+      PSTH. Add a pure-NumPy helper that builds `rate_1` / `rate_2` from the
+      other units, so the null reads "no synchrony beyond shared
+      participation in population activity". Contents: (a) smoothed
+      population rate leaving out *both* trains of the pair (plus an
+      optional exclusion list for units that may share spikes through
+      sorting errors); (b) a minimum-rate cutoff for contributing units and
+      a choice of unit weighting; (c) optional unit groups (region / layer);
+      (d) a coupling `c` fitted per neuron, `rate = 1 + c * (pop /
+      mean(pop) - 1)`, kept non-negative, so weakly coupled units are not
+      given modulation they do not have; (e) efficient reuse over all pairs
+      (total minus two units, not a fresh sum per pair).
+      *Acceptance:* simulated populations of 60 and 300 units with mixed
+      coupling, at STTC `dt` = 5, 25, 75 and 125 ms: level on conditionally
+      independent pairs near alpha, where uniform jitter and the circular
+      shift are reported alongside; power on synchrony planted beyond the
+      population rate; level and power versus smoothing width, giving a
+      documented default or rule; leaving the pair in is shown to matter or
+      the exclusion is dropped; fitted `c` recovers the simulated coupling;
+      the null recommended per `dt` is stated in the docs (see Notes).
 - [ ] **Phase 4 — pattern jitter (`PatternJitterNull`, name
       `pattern_jitter`).** Detect multi-spike patterns (bursts first, via
       `max_interval_bursts`; repeated motifs are an explicit non-goal for
@@ -364,10 +386,25 @@ without new statistics code.
   observed minimum where the supplied rate varies (worst of 4 bump trains
   0.44x symmetrized, 0.19x published). Accepted and documented: the paper
   does not model refractoriness either.
+- Phase 3c constraints (2026-12-21). `dt` spans 5-125 ms, so one null does
+  not serve all windows. Power on Poisson trains (600 s, constant supplied
+  rate, 10 % of spikes shared within +/- `dt`, `dither` = 4 * `dt`, 20
+  pairs): at 1 Hz every null detects >= 19/20 at every `dt`; at 5 Hz the
+  symmetrized `operational_joint_isi` falls to 13/20 at 75 ms and 6/20 at
+  125 ms (`joint_isi` is identical at constant rate), since its window is
+  capped at half the shorter ISI. Published draw and `operational_dither`
+  20/20 and 17/20, circular shift 20/20 and 20/20. Level 0-2/20
+  throughout. Not measured: 15 Hz above `dt` = 5 ms, and bursty trains. So
+  the ISI-bounded nulls suit `dt` = 5-25 ms, and wide windows need
+  `operational_dither` with a supplied rate or an operational-time shift.
+  Smoothing must be clearly wider than `dt`, or the profile absorbs the
+  tested synchrony; at `dt` = 125 ms that means several hundred ms, so the
+  width has to follow `dt`.
 - Not scheduled: Louis et al. recommend shifting the whole train in
   operational time (their OSHIFT) as the method of choice; no phase covers
   it. It needs an externally supplied rate and would reuse
-  `_operational_map`.
+  `_operational_map`. Phase 3c supplies such a rate, and the shift is the
+  natural candidate for `dt` >= 75 ms; decide after 3c.
 - Open questions to settle at scheduling: (b) a canonical citation and precise definition for
   pattern jitter — the spike-centered-jitter critique literature and the
   NEUROSTR robustness methods are the closest references so far; (c) GLM bin
