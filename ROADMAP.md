@@ -15,7 +15,7 @@ started only when the maintainer asks.
 | [STTC cleanup and correctness fixes](roadmap/sttc-cleanup.md) | done | — |
 | [Surrogate-null API (per-null config objects, lognormal removal)](roadmap/sttc-null-config.md) | done | — |
 | [Surrogate module split + PPC circular-shift null](roadmap/surrogate-module.md) | done | — |
-| [Structure-aware surrogate nulls](roadmap/structure-aware-surrogates.md) | in flight (Phases 0-3 done: package split, interval_jitter + adaptive_dither, joint_isi + symmetrized default, operational_dither with caller-supplied rate, operational_joint_isi; next 3c: population rate profiles) | surrogate-module |
+| [Structure-aware surrogate nulls](roadmap/structure-aware-surrogates.md) | in flight (Phases 0-3c done: package split, interval_jitter + adaptive_dither, joint_isi + symmetrized default, operational_dither with caller-supplied rate, operational_joint_isi, population rate profiles; next 4: pattern jitter) | surrogate-module |
 | [Surrogate guide (choosing a null, `dt` and the STTC)](roadmap/surrogate-guide.md) | in flight (Phase 0 done: `null` required, docstrings corrected; next 1: first docs chapter) | structure-aware-surrogates (0-3b), docs-site |
 
 ## Future / optional (not scheduled)

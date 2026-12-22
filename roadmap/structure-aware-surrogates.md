@@ -1,8 +1,8 @@
 # Structure-aware surrogate nulls (interval jitter, adaptive dither, joint-ISI dither, operational-time dither, pattern jitter, point-process GLM)
 
-Status: in flight (Phases 0-3b done)
+Status: in flight (Phases 0-3c done)
 Depends on: surrogate-module
-Next: Phase 3c (population rate profiles)
+Next: Phase 4 (pattern jitter; settle its citation and definition first)
 
 ## Motivation
 
@@ -186,29 +186,25 @@ without new statistics code.
       15 ms bumps 1/20 supplied and 0/20 self-estimated; power 8/8 on
       planted +/- 1 ms synchrony (both rate modes); burst flagship mean
       z 1.24 (< 2.0).
-- [ ] **Phase 3c — population rate profiles for single-trial recordings.**
-      The operational-time nulls want a rate from outside the tested train;
-      long baseline recordings (~10 min, 60-300 units, no trials) have no
-      PSTH. Add a pure-NumPy helper that builds `rate_1` / `rate_2` from the
-      other units, so the null reads "no synchrony beyond shared
-      participation in population activity". Contents: (a) smoothed
-      population rate leaving out *both* trains of the pair (plus an
-      optional exclusion list for units that may share spikes through
-      sorting errors); (b) a minimum-rate cutoff for contributing units and
-      a choice of unit weighting; (c) optional unit groups (region / layer);
-      (d) a coupling `c` fitted per neuron, `rate = 1 + c * (pop /
-      mean(pop) - 1)`, kept non-negative, so weakly coupled units are not
-      given modulation they do not have; (e) efficient reuse over all pairs
-      (total minus two units, not a fresh sum per pair).
-      *Acceptance:* simulated populations of 60 and 300 units with mixed
-      coupling, at STTC `dt` = 5, 25, 75 and 125 ms: level on conditionally
-      independent pairs near alpha, where uniform jitter and the circular
-      shift are reported alongside; power on synchrony planted beyond the
-      population rate; level and power versus smoothing width, giving a
-      documented default or rule; leaving the pair in is shown to matter or
-      the exclusion is dropped; fitted `c` recovers the simulated coupling;
-      the null recommended per `dt` is stated in the docs (see Notes;
-      the chapter is tracked in `surrogate-guide.md`).
+- [x] **Phase 3c — population rate profiles for single-trial recordings.**
+      `PopulationRate` in `surrogates/population.py` (NumPy/SciPy, no
+      manager). `pop.pair(i, j, exclude=())` returns `rate_1` / `rate_2`
+      and the couplings. Each unit's profile is `1 + c * (pop / mean(pop)
+      - 1)`, where `pop` is the smoothed summed activity without either
+      tested train (total minus the left-out units) and `c` is the Poisson
+      maximum-likelihood coupling. `c` may be negative; only the rate is
+      kept non-negative (user decision). Options: `smoothing` (fixed 50 ms
+      default, user decision, see Notes), `min_rate` (0.1 Hz),
+      `weighting` ("spikes" / "equal"), `groups`, and `fs` for spike times
+      not in seconds.
+      *Acceptance* (`tests/test_population_rate.py`, 11 tests, ~3 s, and
+      the simulations in Notes "Phase 3c results"): level near alpha for
+      both operational nulls (1-8 %) except `operational_dither` with 60
+      units, 50 ms drive and `dt` >= 75 ms (13-21 %; `jitter` 32-45 %,
+      circular shift 59-62 %); power at `dt` <= 25 ms 94-100 %; leaving the
+      pair in costs power with 60 units, so the exclusion stays; couplings
+      of -0.5, 0, 0.4 and 0.8 recovered within 0.15; the null recommended
+      per `dt` is in the `PopulationRate` docstring.
 - [ ] **Phase 4 — pattern jitter (`PatternJitterNull`, name
       `pattern_jitter`).** Detect multi-spike patterns (bursts first, via
       `max_interval_bursts`; repeated motifs are an explicit non-goal for
@@ -398,14 +394,65 @@ without new statistics code.
   throughout. Not measured: 15 Hz above `dt` = 5 ms, and bursty trains. So
   the ISI-bounded nulls suit `dt` = 5-25 ms, and wide windows need
   `operational_dither` with a supplied rate or an operational-time shift.
-  Smoothing must be clearly wider than `dt`, or the profile absorbs the
-  tested synchrony; at `dt` = 125 ms that means several hundred ms, so the
-  width has to follow `dt`.
+  The assumption recorded here that the smoothing must be clearly wider
+  than `dt` was wrong for a leave-pair-out rate (next note).
+- Phase 3c results (2026-12-22; scratch drivers; 600 s, log-normal unit
+  rates with median 4 Hz, coupling uniform in 0-1 to a shared log-normal
+  drive of timescale tau; planted = 10 % of spikes shared within
+  +/- `dt`; alpha = 0.05; `dither` = 4 * `dt`).
+  (1) Smoothing: % rejected for independent / planted pairs,
+  `operational_dither`, 128-169 pairs per cell. "true" is the simulated
+  rate.
+
+  | units, tau, `dt` (ms) | true | SD 25 ms | 50 ms | 100 ms | 250 ms | 1 s |
+  |---|---|---|---|---|---|---|
+  | 60, 50, 25 | 2/99 | 5/99 | 8/99 | 14/99 | 27/99 | 29/100 |
+  | 60, 50, 125 | 5/56 | 17/74 | 13/69 | 13/74 | 31/83 | 44/86 |
+  | 60, 200, 25 | 1/99 | 2/99 | 2/99 | 4/99 | 2/99 | 3/100 |
+  | 60, 200, 125 | 6/57 | 9/59 | 7/56 | 5/58 | 11/70 | 32/79 |
+  | 300, 50, 25 | 2/99 | 8/99 | 4/99 | 16/99 | 21/100 | 28/100 |
+  | 300, 50, 125 | 5/58 | 5/55 | 6/54 | 10/64 | 37/79 | 49/84 |
+  | 300, 200, 25 | 3/99 | 4/99 | 5/99 | 4/99 | 5/99 | 5/99 |
+  | 300, 200, 125 | 1/61 | 3/61 | 3/56 | 5/57 | 6/71 | 31/79 |
+
+  The kernel has to resolve the shared drive, and a narrow one does not
+  absorb synchrony of the pair, which is absent from the other units. In a
+  small check (4-17 pairs per cell) sharing the planted spikes with 10 % of
+  the units changed little. Hence a fixed 50 ms rather than a multiple of
+  `dt`. (2) Leaving the pair in, at 25 ms and `dt` = 125 ms: power with 60
+  units falls from 74 to 50 % (tau 50 ms) and from 59 to 46 % (200 ms);
+  with 300 units by 3-5 points. (3) Shipped defaults, 96-179 pairs per
+  cell, independent / planted:
+
+  | units, tau, `dt` (ms) | `jitter` | `circular_shift` | `operational_dither` | `operational_joint_isi` |
+  |---|---|---|---|---|
+  | 60, 50, 5 | 2/100 | 41/100 | 3/100 | 2/100 |
+  | 60, 50, 25 | 7/98 | 61/100 | 6/99 | 8/98 |
+  | 60, 50, 75 | 45/91 | 62/98 | 21/91 | 5/64 |
+  | 60, 50, 125 | 32/76 | 59/91 | 13/61 | 3/28 |
+  | 60, 200, 5 | 1/100 | 45/100 | 4/100 | 5/100 |
+  | 60, 200, 25 | 1/95 | 64/99 | 3/96 | 1/95 |
+  | 60, 200, 75 | 5/85 | 72/100 | 2/83 | 2/61 |
+  | 60, 200, 125 | 16/64 | 66/91 | 8/65 | 4/27 |
+  | 300, 50, 5 | 1/100 | 49/100 | 2/100 | 2/100 |
+  | 300, 50, 25 | 9/97 | 56/100 | 8/100 | 8/94 |
+  | 300, 50, 75 | 41/83 | 64/93 | 6/77 | 7/53 |
+  | 300, 50, 125 | 43/74 | 62/91 | 5/54 | 3/28 |
+  | 300, 200, 5 | 2/100 | 41/100 | 4/100 | 3/100 |
+  | 300, 200, 25 | 3/96 | 60/100 | 4/99 | 5/99 |
+  | 300, 200, 75 | 3/77 | 68/93 | 4/78 | 3/54 |
+  | 300, 200, 125 | 16/60 | 62/94 | 8/60 | 5/26 |
+
+  With 60 units a rate that resolves 50 ms is noisy, so part of a fast
+  drive stays unexplained. Pairs were redrawn from the same population five
+  at a time, so the binomial error is a lower bound. Not simulated: bursty
+  units, several independent drives, negative couplings in the STTC sims.
 - Not scheduled: Louis et al. recommend shifting the whole train in
   operational time (their OSHIFT) as the method of choice; no phase covers
   it. It needs an externally supplied rate and would reuse
   `_operational_map`. Phase 3c supplies such a rate, and the shift is the
-  natural candidate for `dt` >= 75 ms; decide after 3c.
+  natural candidate for `dt` >= 75 ms, where `operational_joint_isi` loses
+  power; still to be decided.
 - Open questions to settle at scheduling: (b) a canonical citation and precise definition for
   pattern jitter — the spike-centered-jitter critique literature and the
   NEUROSTR robustness methods are the closest references so far; (c) GLM bin

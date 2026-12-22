@@ -53,7 +53,7 @@ two modes apart.
 | Is there synchrony beyond the mean rates? | `poisson` | baseline only; bursts and drift also reject |
 | Is there synchrony beyond slow rate co-modulation? | `interval_jitter`, `jitter` | the width sets what counts as "slow"; bursts are scattered |
 | Is there synchrony beyond co-occurring bursts? | `adaptive_dither`, `joint_isi` | needs `dt` below the within-burst ISI |
-| Is there synchrony beyond a known shared drive (stimulus, population)? | `operational_dither` with a supplied rate | the rate must come from outside the tested pair (Phase 3c) |
+| Is there synchrony beyond a known shared drive (stimulus, population)? | `operational_dither` with a supplied rate | the rate must come from outside the tested pair (`PopulationRate`) |
 | The same, also keeping ISI structure? | `operational_joint_isi` with a supplied rate | loses power at large `dt` |
 | Do bursts co-occur, whatever their internal timing? | none that isolates it yet | pattern jitter (structure-aware Phase 4) |
 | Is there synchrony beyond history and covariates? | none yet | GLM (structure-aware Phase 5) |
@@ -84,8 +84,9 @@ are not strictly nested, so this is evidence, not a formal decomposition.
   saturation. On sparse trains the null spread is almost only coverage, so
   tiny systematic changes in burst width are flagged (structure-aware
   Phase 2b).
-- **A supplied rate must be smoothed more widely than `dt`**, or it absorbs
-  the synchrony being tested (structure-aware Phase 3c).
+- **A supplied population rate must resolve the shared drive.** With both
+  tested trains left out, its smoothing need not exceed `dt`; too wide a
+  kernel makes the null flag the drive (structure-aware Phase 3c).
 
 ## Phases
 
@@ -169,5 +170,6 @@ are not strictly nested, so this is evidence, not a formal decomposition.
   band the test becomes conservative.
 - PPC accepts only the circular shift and is out of scope here; the first
   chapter should say so and link to the planned PPC chapter.
-- Population-rate recommendations wait for structure-aware Phase 3c. Phases
-  0-3 do not depend on it; 3c amends the second chapter when it lands.
+- Population-rate recommendations: structure-aware Phase 3c has landed
+  (`PopulationRate`); its docstring and Notes hold the null per `dt` and
+  the simulations the second chapter should cite.
