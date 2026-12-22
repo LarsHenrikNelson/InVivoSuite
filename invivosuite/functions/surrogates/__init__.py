@@ -28,6 +28,8 @@ Submodules:
   bursts rigidly within bins, keeping short ISIs exactly.
 - ``population`` - ``PopulationRate``, which builds the rate profiles of the
   operational-time nulls from the other recorded units.
+- ``glm`` - point-process GLM of one train: fit, goodness of fit and
+  simulation (``fit_glm``, ``simulate_glm``).
 - ``significance`` - ``surrogate_p_value`` and ``sequential_mc_test``.
 
 Every public name is re-exported here, so
@@ -78,6 +80,7 @@ from .core import (
     support_from_prep,
     warn_limited_support,
 )
+from .glm import GLMFit, fit_glm, simulate_glm
 from .jitter import AdaptiveDitherNull, IntervalJitterNull, JitterNull
 from .joint_isi import JointISINull
 from .operational import OperationalDitherNull, OperationalJointISINull
@@ -95,6 +98,7 @@ __all__ = [
     "CSMTail",
     "CircularShiftNull",
     "AdaptiveDitherNull",
+    "GLMFit",
     "ISIShuffleNull",
     "IntervalJitterNull",
     "JitterNull",
@@ -117,11 +121,13 @@ __all__ = [
     "as_generator",
     "as_null_model",
     "csm_interval",
+    "fit_glm",
     "multiset_permutations",
     "null_prep",
     "prepare_null",
     "prepare_trains",
     "sequential_mc_test",
+    "simulate_glm",
     "support_from_prep",
     "surrogate_p_value",
     "warn_limited_support",

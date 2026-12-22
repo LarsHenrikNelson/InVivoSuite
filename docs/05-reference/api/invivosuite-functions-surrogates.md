@@ -32,6 +32,8 @@ Submodules:
   bursts rigidly within bins, keeping short ISIs exactly.
 - ``population`` - ``PopulationRate``, which builds the rate profiles of the
   operational-time nulls from the other recorded units.
+- ``glm`` - point-process GLM of one train: fit, goodness of fit and
+  simulation (``fit_glm``, ``simulate_glm``).
 - ``significance`` - ``surrogate_p_value`` and ``sequential_mc_test``.
 
 Every public name is re-exported here, so
