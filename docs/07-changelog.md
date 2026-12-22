@@ -14,7 +14,7 @@ criteria live in `ROADMAP.md` and `roadmap/`.
   window trims with provenance.
 - **Structure-aware jitter nulls** (`functions.surrogates`, now a package
   with `core` / `jitter` / `significance` submodules; imports unchanged):
-  `IntervalJitterNull` (`"interval_jitter"`, Harrison-Geman per-bin
+  `IntervalJitterNull` (`"interval_jitter"`, per-bin
   jitter) and `AdaptiveDitherNull` (`"adaptive_dither"`, ISI-adaptive dither that
   keeps bursts), available to the STTC via `null=`.
 - **Joint-ISI dither null** (`JointISINull`, `"joint_isi"`): spikes move
@@ -39,6 +39,12 @@ criteria live in `ROADMAP.md` and `roadmap/`.
   fixed in real time, so the joint ISI histogram is not mixed with the
   rate profile. Takes the same rate profiles as `"operational_dither"`
   and the same `symmetric` option as `"joint_isi"`.
+- **Pattern-jitter null** (`PatternJitterNull`, `"pattern_jitter"`;
+  Harrison & Geman 2009): ISIs up to `history` are kept exactly, so bursts
+  move as rigid units within bins of `width`. Tests whether bursts co-occur
+  beyond a shared slow rate, without a burst detector. `history` must be
+  given. By default only the burst onset has to stay in its bin;
+  `anchor="spike"` is the published constraint.
 - **Population rate profiles** (`functions.surrogates.PopulationRate`):
   builds `rate_1` / `rate_2` for the operational-time nulls from the other
   recorded units, for recordings without trials. Leaves out both tested

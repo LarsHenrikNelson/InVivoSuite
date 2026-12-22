@@ -16,6 +16,7 @@ from ..surrogates import (
     NullPrep,
     OperationalDitherNull,
     OperationalJointISINull,
+    PatternJitterNull,
     PoissonNull,
     SignificanceResult,
     SurrogateStream,
@@ -41,6 +42,7 @@ __all__ = [
     "NullName",
     "OperationalDitherNull",
     "OperationalJointISINull",
+    "PatternJitterNull",
     "PoissonNull",
     "SttcSignificanceResult",
     "sttc",
@@ -365,7 +367,9 @@ def surrogate_support(
             "operational_dither", "operational_joint_isi") draw continuous
             ensembles (unbounded support); "isi_shuffle" support
             is the product of the multiset permutation counts of both trains'
-            IEIs; "circular_shift" support is the number of admissible
+            IEIs; "pattern_jitter" support is the number of admissible run
+            placements (``inf`` once it is too large to matter);
+            "circular_shift" support is the number of admissible
             integer shifts for integer spike times and unbounded for float
             spike times.
 
@@ -393,6 +397,7 @@ _FIXED_WIDTH_NULLS = frozenset(
     {
         "isi_shuffle", "jitter", "interval_jitter", "adaptive_dither",
         "joint_isi", "operational_dither", "operational_joint_isi",
+        "pattern_jitter",
     }
 )
 
@@ -469,17 +474,21 @@ def sttc_surrogate_dist(
             config classes ``PoissonNull`` (rate-matched renewal),
             ``ISIShuffleNull``, ``CircularShiftNull``,
             ``JitterNull``, ``IntervalJitterNull``, ``AdaptiveDitherNull``,
-            ``JointISINull``, ``OperationalDitherNull`` or
-            ``OperationalJointISINull``, or the name
+            ``JointISINull``, ``OperationalDitherNull``,
+            ``OperationalJointISINull`` or ``PatternJitterNull``, or the name
             string of one of them. The class docstrings describe the models
             and their parameters; ``JitterNull.window``,
             ``IntervalJitterNull.width``, ``JointISINull.dither``,
-            ``OperationalDitherNull.dither`` and
-            ``OperationalJointISINull.dither`` default to ``4 * dt``. That
-            is a full width for the first two (``+/- 2 * dt`` for
-            ``JitterNull``, the bin width for ``IntervalJitterNull``) but
+            ``OperationalDitherNull.dither``,
+            ``OperationalJointISINull.dither`` and
+            ``PatternJitterNull.width`` default to ``4 * dt``. That
+            is a full width for the jitters (``+/- 2 * dt`` for
+            ``JitterNull``, the bin width for ``IntervalJitterNull`` and
+            ``PatternJitterNull``) but
             a half-width for the dithers (up to ``+/- 4 * dt``). Required:
             the null is the hypothesis being tested.
+            ``PatternJitterNull`` needs an explicit ``history``, so its name
+            string alone is rejected.
         reps (int, optional): Number of surrogate pairs. Defaults to 1000.
         rng (int | np.random.Generator | None, optional): Seed or generator for
             the surrogates. Defaults to None.

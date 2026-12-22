@@ -9,7 +9,8 @@ defined here; the jitter family (``JitterNull``, ``IntervalJitterNull``,
 ``AdaptiveDitherNull``) lives in ``surrogates.jitter``, the joint-ISI
 dither (``JointISINull``) in ``surrogates.joint_isi`` and the
 operational-time dithers (``OperationalDitherNull``,
-``OperationalJointISINull``) in ``surrogates.operational``.
+``OperationalJointISINull``) in ``surrogates.operational`` and the pattern
+jitter (``PatternJitterNull``) in ``surrogates.pattern``.
 
 The generation code was moved verbatim from ``sttc_methods.py``, so the
 random consumption pattern (and therefore every seeded null distribution)
@@ -41,6 +42,7 @@ from .operational import (
     operational_joint_isi_prep,
     operational_prep,
 )
+from .pattern import PatternJitterNull, _pattern_chunk, pattern_prep
 
 __all__ = [
     "CircularShiftNull",
@@ -161,7 +163,7 @@ class CircularShiftNull(NamedTuple):
 NullName = Literal[
     "poisson", "isi_shuffle", "circular_shift", "jitter", "interval_jitter",
     "adaptive_dither", "joint_isi", "operational_dither",
-    "operational_joint_isi",
+    "operational_joint_isi", "pattern_jitter",
 ]
 #: A null-model config instance.
 NullConfig = (
@@ -174,6 +176,7 @@ NullConfig = (
     | JointISINull
     | OperationalDitherNull
     | OperationalJointISINull
+    | PatternJitterNull
 )
 #: A null model: one of the config classes or its name string.
 NullModel = NullName | NullConfig
@@ -190,6 +193,7 @@ _NULL_MODELS: dict[str, type] = {
     "joint_isi": JointISINull,
     "operational_dither": OperationalDitherNull,
     "operational_joint_isi": OperationalJointISINull,
+    "pattern_jitter": PatternJitterNull,
 }
 
 
@@ -320,8 +324,9 @@ def null_prep(
         default_jitter_window (float | None, optional): Fallback for
             ``JitterNull(window=None)``, ``IntervalJitterNull(width=None)``,
             ``JointISINull(dither=None)``,
-            ``OperationalDitherNull(dither=None)`` and
-            ``OperationalJointISINull(dither=None)``. Defaults to None.
+            ``OperationalDitherNull(dither=None)``,
+            ``OperationalJointISINull(dither=None)`` and
+            ``PatternJitterNull(width=None)``. Defaults to None.
 
     Returns:
         NullPrep: Constants consumed by ``SurrogateStream``.
@@ -507,6 +512,34 @@ def null_prep(
         return NullPrep(
             "operational_joint_isi", t1, t2, scale, start, stop, span, was_int,
             preps,
+        )
+
+    if isinstance(null, PatternJitterNull):
+        if null.history is None:
+            raise ValueError(
+                "PatternJitterNull needs history, the longest ISI to keep "
+                "exactly: pass PatternJitterNull(history=...) with a value "
+                "between the within-burst and between-burst ISIs."
+            )
+        history = float(null.history)
+        if not (np.isfinite(history) and history >= 0):
+            raise ValueError("The pattern-jitter history must be finite and >= 0.")
+        width = default_jitter_window if null.width is None else float(null.width)
+        if width is None:
+            raise ValueError(
+                "PatternJitterNull needs width; the caller supplied no "
+                "default_jitter_window."
+            )
+        if not (np.isfinite(width) and width > 0):
+            raise ValueError("The pattern-jitter width must be positive and finite.")
+        if null.anchor not in ("onset", "spike"):
+            raise ValueError("The pattern-jitter anchor must be 'onset' or 'spike'.")
+        preps = tuple(
+            pattern_prep(times, start, stop, history, width, null.anchor)
+            for times in (t1, t2)
+        )
+        return NullPrep(
+            "pattern_jitter", t1, t2, scale, start, stop, span, was_int, preps
         )
 
     # JitterNull is the only remaining null model.
@@ -695,6 +728,11 @@ class SurrogateStream:
             mat1 = _operational_joint_isi_chunk(rows, oj1, start, stop, rng)
             mat2 = _operational_joint_isi_chunk(rows, oj2, start, stop, rng)
             return SurrogateDraw(mat1, None, mat2, None)
+        if prep.method == "pattern_jitter":
+            pp1, pp2 = prep.params
+            mat1 = _pattern_chunk(rows, pp1, start, stop, rng)
+            mat2 = _pattern_chunk(rows, pp2, start, stop, rng)
+            return SurrogateDraw(mat1, None, mat2, None)
         # pragma: no cover - null_prep already rejects these
         raise ValueError(f"Unknown method '{prep.method}'.")
 
@@ -710,6 +748,10 @@ def support_from_prep(prep: NullPrep) -> int | float:
         return multiset_permutations(np.diff(prep.t1)) * multiset_permutations(
             np.diff(prep.t2)
         )
+    if prep.method == "pattern_jitter":
+        log_count = sum(p.log_count for p in prep.params)
+        # beyond float precision the count is no longer exact, nor a limit
+        return round(math.exp(log_count)) if log_count < 34 else np.inf
     # "poisson" and the jitter family have continuous degrees of freedom
     return np.inf
 

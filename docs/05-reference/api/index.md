@@ -87,6 +87,7 @@ module, grouped by subpackage.
 - [`invivosuite.functions.surrogates.jitter`](invivosuite-functions-surrogates-jitter.md) — Jitter-family surrogate nulls: configs and train builders.
 - [`invivosuite.functions.surrogates.joint_isi`](invivosuite-functions-surrogates-joint_isi.md) — Joint-ISI dithering (Gerstein 2004; Louis et al. 2010).
 - [`invivosuite.functions.surrogates.operational`](invivosuite-functions-surrogates-operational.md) — Operational-time dithering (Louis, Gerstein, Grün & Diesmann 2010).
+- [`invivosuite.functions.surrogates.pattern`](invivosuite-functions-surrogates-pattern.md) — Pattern jitter (Harrison & Geman 2009).
 - [`invivosuite.functions.surrogates.population`](invivosuite-functions-surrogates-population.md) — Population rate profiles for the operational-time nulls.
 - [`invivosuite.functions.surrogates.significance`](invivosuite-functions-surrogates-significance.md) — Monte-Carlo significance for surrogate null distributions.
 

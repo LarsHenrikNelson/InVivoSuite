@@ -14,6 +14,7 @@ from invivosuite.functions.spike_functions.sttc_methods import (
     CircularShiftNull,
     ISIShuffleNull,
     JitterNull,
+    PatternJitterNull,
     NullName,
     PoissonNull,
     run_T,
@@ -203,7 +204,7 @@ def test_sttc_guard_against_division_by_zero():
     assert index == 1.0
 
 
-@pytest.mark.parametrize("method", METHODS)
+@pytest.mark.parametrize("method", METHODS + (PatternJitterNull(history=0.02),))
 def test_null_centered_for_independent_trains(method):
     t1, t2 = _two_trains()
     dist = sttc_surrogate_dist(
@@ -214,7 +215,7 @@ def test_null_centered_for_independent_trains(method):
     assert abs(dist.mean()) < 0.1
 
 
-@pytest.mark.parametrize("method", METHODS)
+@pytest.mark.parametrize("method", METHODS + (PatternJitterNull(history=0.02),))
 def test_detects_synchrony(method):
     t1, _ = _two_trains()
     observed = sttc(t1, t1.copy(), dt=DT, start=START, stop=STOP)[0]

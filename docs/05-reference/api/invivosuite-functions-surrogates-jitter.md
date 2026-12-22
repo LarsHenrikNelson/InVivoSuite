@@ -14,7 +14,7 @@ decides which structure of the observed train survives in the surrogates:
   of bursts.
 - ``IntervalJitterNull`` - fixed bins tiling the analysis window; each
   spike is redrawn within its own bin, so per-bin counts are preserved
-  exactly (Harrison-Geman interval jitter).
+  exactly (Amarasingham et al. 2012).
 - ``AdaptiveDitherNull`` - each spike is redrawn within +/- half its smaller
   adjacent ISI, so the window adapts to the local ISI: spikes inside bursts
   (including the burst edges) barely move while isolated spikes move far.
@@ -45,7 +45,7 @@ least a few times the dependence time scale (for the STTC ``dt``).
 
 [source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/jitter.py#L48)
 
-Interval-jitter null (Harrison & Geman 2009; Amarasingham et al. 2012).
+Interval-jitter null (Amarasingham et al. 2012).
 
 The analysis window is tiled by bins of ``width`` anchored at ``start``
 (the last bin is truncated at ``stop``), and both trains are redrawn

@@ -28,6 +28,8 @@ Submodules:
   caller-supplied) rate profile, and its joint-ISI counterpart
   (``OperationalJointISINull``), which applies the ``joint_isi`` kernel to
   the operational-time train.
+- ``pattern`` - the pattern jitter (``PatternJitterNull``), which moves
+  bursts rigidly within bins, keeping short ISIs exactly.
 - ``population`` - ``PopulationRate``, which builds the rate profiles of the
   operational-time nulls from the other recorded units.
 - ``significance`` - ``surrogate_p_value`` and ``sequential_mc_test``.
