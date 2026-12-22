@@ -1,8 +1,8 @@
 # Structure-aware surrogate nulls (interval jitter, adaptive dither, joint-ISI dither, operational-time dither, pattern jitter, point-process GLM)
 
-Status: in flight (Phases 0-3c done)
+Status: in flight (Phases 0-4 done)
 Depends on: surrogate-module
-Next: Phase 4 (pattern jitter; settle its citation and definition first)
+Next: Phase 5 (point-process GLM)
 
 ## Motivation
 
@@ -205,18 +205,28 @@ without new statistics code.
       pair in costs power with 60 units, so the exclusion stays; couplings
       of -0.5, 0, 0.4 and 0.8 recovered within 0.15; the null recommended
       per `dt` is in the `PopulationRate` docstring.
-- [ ] **Phase 4 — pattern jitter (`PatternJitterNull`, name
-      `pattern_jitter`).** Detect multi-spike patterns (bursts first, via
-      `max_interval_bursts`; repeated motifs are an explicit non-goal for
-      now), then displace each pattern rigidly with one shared draw,
-      optionally followed by a small within-pattern jitter. Within-pattern
-      timing is preserved exactly, pattern count/size is preserved, and only
-      pattern placement is randomized — the spike-train-side analogue of the
-      PPC circular shift for burst structure. Canonical citation to pin at
-      scheduling (see Notes).
-      *Acceptance:* within-burst timing exactly preserved (or within the
-      optional jitter bound); burst count/size preserved; level/power sims
-      including the Phase 1 burst flagship.
+- [x] **Phase 4 — pattern jitter (`PatternJitterNull`, name
+      `pattern_jitter`).** Shipped in `surrogates/pattern.py` as the method
+      of Harrison & Geman (2009) instead of the drafted burst-detector
+      version (Notes). ISIs up to `history` are kept exactly, so spikes
+      linked by them form runs that move rigidly; runs are placed uniformly
+      in bins of `width` (`None` -> `default_jitter_window`, STTC `4 * dt`)
+      and stay more than `history` apart. Exact uniform sampling by dynamic
+      programming (numba) on a lattice of `width / 200` steps from each
+      run's observed position. `history` is required. `anchor="onset"`
+      (default) holds only a run's first spike in its bin;
+      `anchor="spike"` is the published constraint. `support_from_prep`
+      counts the configurations, so a frozen (regular) train triggers the
+      limited-support warning. PPC still circular-shift only.
+      *Acceptance* (`tests/test_pattern_jitter.py`, 15 tests, ~12 s; plus
+      two shared parametrized checks in `tests/test_sttc_surrogates.py`):
+      draws are uniform over the brute-force enumeration of all admissible
+      configurations and the count matches, both anchors; short ISIs exact
+      and in order, no new ISI <= `history`, bins and window respected
+      (shifted window and sample units included); `history=0` matches
+      `interval_jitter`; bursts with a shared slow rate <= 7/40 rejected
+      where `interval_jitter` rejects >= 14/20; co-timed bursts detected
+      >= 11/12 at `dt` = 25 and 75 ms where `adaptive_dither` finds <= 2/12.
 - [ ] **Phase 5 — point-process GLM surrogates (`GLMNull`, name `glm`).** Fit
       a discrete-time conditional-intensity GLM (Poisson log-likelihood, log
       link; history via a basis expansion of past spike counts — raised
@@ -453,9 +463,52 @@ without new statistics code.
   `_operational_map`. Phase 3c supplies such a rate, and the shift is the
   natural candidate for `dt` >= 75 ms, where `operational_joint_isi` loses
   power; still to be decided.
-- Open questions to settle at scheduling: (b) a canonical citation and precise definition for
-  pattern jitter — the spike-centered-jitter critique literature and the
-  NEUROSTR robustness methods are the closest references so far; (c) GLM bin
+- Phase 4 design (settled 2026-12-22, maintainer decision after a scratch
+  prototype). (1) Citation: Harrison & Geman (2009), "A rate and
+  history-preserving resampling algorithm for neural spike trains", Neural
+  Comput 21:1244-1258, defines pattern jitter (parameters L and R, dynamic
+  programming). Phase 1 had cited it for interval jitter, which is its
+  R = 0 case; that docstring now cites Amarasingham et al. (2012). (2) No
+  `max_int_bursts`: with matched 20 ms thresholds it performed like
+  `history` = 20 ms, but it adds thresholds and a minimum count, and moved
+  bursts can merge, so surrogates no longer have the same bursts as the
+  data and the conditional test is not exact. (3) Why add it: % rejected at
+  `dt` = 5 / 25 / 75 / 125 ms (100 pairs, 200 surrogates, 300 s, bursts of 5
+  spikes 4 ms apart at 1/s, `width` = 4 * `dt`; operational rate
+  self-estimated; prototype sampler for the pattern row):
+
+  | Null | independent | shared slow rate | 25 % co-timed |
+  |---|---|---|---|
+  | `circular_shift` | 7 / 6 / 3 / 3 | 43 / 75 / 91 / 95 | 100 / 100 / 100 / 100 |
+  | `interval_jitter` | 6 / 39 / 48 / 55 | 19 / 95 / 100 / 100 | 10 / 100 / 96 / 87 |
+  | `operational_dither` | 0 / 15 / 16 / 15 | 0 / 41 / 86 / 95 | 0 / 80 / 99 / 100 |
+  | `adaptive_dither` | 0 / 0 / 0 / 2 | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 |
+  | `joint_isi` | 0 / 0 / 0 / 0 | 1 / 0 / 0 / 0 | 0 / 0 / 0 / 0 |
+  | `pattern_jitter`, `history` 20 ms | 7 / 6 / 3 / 4 | 2 / 6 / 8 / 2 | 93 / 100 / 100 / 100 |
+
+- Phase 4 results, shipped code (2026-12-22; same setup, `dt` = 5 / 25 /
+  125 ms). Messy bursts: 2-8 spikes, log-normal ISIs (median 8 ms, log SD
+  0.6), plus 2 Hz single spikes. Shared fast: 50 ms SD onset-rate bumps, 1/s.
+
+  | Bursts, `history` (ms), anchor | independent | shared slow | shared fast | 25 % co-timed |
+  |---|---|---|---|---|
+  | clean, 8, onset | 3 / 7 / 3 | 2 / 6 / 3 | 2 / 37 / 100 | 92 / 100 / 100 |
+  | clean, 20, onset | 5 / 7 / 1 | 2 / 5 / 4 | 3 / 43 / 100 | 91 / 100 / 100 |
+  | clean, 100, onset | 5 / 7 / 1 | 4 / 5 / 5 | 2 / 42 / 100 | 91 / 100 / 100 |
+  | clean, 20, spike | 3 / 8 / 2 | 1 / 7 / 3 | 3 / 15 / 100 | 11 / 100 / 100 |
+  | messy, 8, onset | 4 / 11 / 19 | 6 / 41 / 58 | 4 / 23 / 67 | 45 / 98 / 62 |
+  | messy, 20, onset | 6 / 2 / 5 | 5 / 2 / 8 | 8 / 19 / 94 | 38 / 100 / 80 |
+  | messy, 50, onset | 6 / 2 / 2 | 5 / 0 / 5 | 9 / 31 / 96 | 22 / 100 / 82 |
+  | messy, 100, onset | 5 / 4 / 1 | 5 / 2 / 4 | 9 / 27 / 98 | 21 / 100 / 86 |
+  | messy, 20, spike | 4 / 5 / 6 | 5 / 5 / 11 | 4 / 7 / 90 | 3 / 95 / 78 |
+
+  A `history` that cuts through bursts loses the level; a long one costs
+  power only at 5 ms. Shared rate faster than `width` is flagged, by
+  design: combining rigid runs with a supplied rate profile is not covered.
+  The onset anchor pays off at small `dt`, where a burst fills most of a
+  bin. Not simulated: high-rate units, whose typical ISI approaches
+  `history`.
+- Open questions to settle at scheduling: (c) GLM bin
   size, penalty, history basis and covariate set.
 - The five methods are independent phases; each lands standalone with the
   suite green. Phases 1-3 share the ISI-machinery theme and are cheapest to

@@ -6,7 +6,7 @@ Next: Phase 1 (chapter "What does a surrogate keep?")
 
 ## Motivation
 
-Nine nulls ship behind one `null=` argument. Each class docstring describes
+Ten nulls ship behind one `null=` argument. Each class docstring describes
 its own null, but nothing compares them, says which scientific question each
 one answers, or explains what happens when the STTC's `dt` changes. This is
 easy to get wrong without noticing: `null="jitter"` and
@@ -40,6 +40,7 @@ so the "keeps" column is the hypothesis being tested.
 | `joint_isi` | serial ISI structure | as above, plus the joint ISI density (approximately) | timing finer than the local ISI, within `dither` |
 | `operational_dither` | supplied rate profile, fast or slow | count, rate profile | timing beyond that profile, within `dither` |
 | `operational_joint_isi` | supplied rate profile and ISI regularity | count, order, rate profile, operational-time ISI structure | timing finer than the local ISI, within `dither` |
+| `pattern_jitter` | bursts as units, on a binned rate | ISIs up to `history` exactly, bursts, run onsets per bin of `width` | placement of bursts and single spikes within a bin, longer ISIs |
 
 Without `rate_1` / `rate_2` the two operational nulls estimate the rate from
 the tested train and answer a narrower question; the chapter must keep the
@@ -55,7 +56,7 @@ two modes apart.
 | Is there synchrony beyond co-occurring bursts? | `adaptive_dither`, `joint_isi` | needs `dt` below the within-burst ISI |
 | Is there synchrony beyond a known shared drive (stimulus, population)? | `operational_dither` with a supplied rate | the rate must come from outside the tested pair (`PopulationRate`) |
 | The same, also keeping ISI structure? | `operational_joint_isi` with a supplied rate | loses power at large `dt` |
-| Do bursts co-occur, whatever their internal timing? | none that isolates it yet | pattern jitter (structure-aware Phase 4) |
+| Do bursts co-occur, whatever their internal timing? | `pattern_jitter` | needs `history` above the within-burst ISI; shared rate faster than `width` also rejects |
 | Is there synchrony beyond history and covariates? | none yet | GLM (structure-aware Phase 5) |
 
 Comparing nulls helps locate an effect: rejected by `circular_shift` but not
@@ -170,6 +171,9 @@ are not strictly nested, so this is evidence, not a formal decomposition.
   band the test becomes conservative.
 - PPC accepts only the circular shift and is out of scope here; the first
   chapter should say so and link to the planned PPC chapter.
+- `pattern_jitter` landed after the pilot (structure-aware Phase 4) and is not
+  in the pilot table; its simulations are in that phase's Notes. The Phase 2
+  sweep should include it.
 - Population-rate recommendations: structure-aware Phase 3c has landed
   (`PopulationRate`); its docstring and Notes hold the null per `dt` and
   the simulations the second chapter should cite.
