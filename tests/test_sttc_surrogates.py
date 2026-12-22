@@ -238,7 +238,7 @@ def test_poisson_refractory_autofit_matches_explicit():
     # None must auto-fit the minimum IEI, giving the same null as passing it
     t1, t2 = _two_trains()
     dist_auto = sttc_surrogate_dist(
-        t1, t2, dt=DT, start=START, stop=STOP, reps=50, rng=51
+        t1, t2, dt=DT, start=START, stop=STOP, null="poisson", reps=50, rng=51
     )
     dist_explicit = sttc_surrogate_dist(
         t1,
@@ -313,15 +313,15 @@ def test_surrogate_dist_invalid_inputs():
     t1, t2 = _two_trains()
     base = dict(dt=DT, start=START, stop=STOP, reps=10, rng=1)
     with pytest.raises(ValueError, match="reps"):
-        sttc_surrogate_dist(t1, t2, reps=0, **{k: v for k, v in base.items() if k != "reps"})
+        sttc_surrogate_dist(t1, t2, null="poisson", reps=0, **{k: v for k, v in base.items() if k != "reps"})
     with pytest.raises(ValueError, match="dt"):
-        sttc_surrogate_dist(t1, t2, dt=0.0, **{k: v for k, v in base.items() if k != "dt"})
+        sttc_surrogate_dist(t1, t2, null="poisson", dt=0.0, **{k: v for k, v in base.items() if k != "dt"})
     with pytest.raises(ValueError, match="larger"):
-        sttc_surrogate_dist(t1, t2, stop=START, **{k: v for k, v in base.items() if k != "stop"})
+        sttc_surrogate_dist(t1, t2, null="poisson", stop=START, **{k: v for k, v in base.items() if k != "stop"})
     with pytest.raises(ValueError, match="at least one spike"):
-        sttc_surrogate_dist(t1, np.array([]), **base)
+        sttc_surrogate_dist(t1, np.array([]), null="poisson", **base)
     with pytest.raises(ValueError, match="within"):
-        sttc_surrogate_dist(t1, np.append(t2, STOP + 1.0), **base)
+        sttc_surrogate_dist(t1, np.append(t2, STOP + 1.0), null="poisson", **base)
     with pytest.raises(ValueError, match="two spikes"):
         sttc_surrogate_dist(np.array([1.0]), t2, null="isi_shuffle", **base)
     with pytest.raises(ValueError, match="Unknown null model"):
@@ -400,7 +400,8 @@ def test_surrogate_support_values():
     assert support == 991
     # float spike times: a continuum of shifts
     assert surrogate_support(
-        t1.astype(float), t2.astype(float), dt=5.0, start=0.0, stop=1000.0
+        t1.astype(float), t2.astype(float), dt=5.0, start=0.0, stop=1000.0,
+        null="circular_shift",
     ) == np.inf
     # continuous nulls
     assert surrogate_support(t1, t2, dt=5.0, start=0, stop=1000, null="poisson") == np.inf
@@ -469,15 +470,29 @@ def test_old_style_flat_kwargs_are_gone():
     t1, t2 = _two_trains()
     base = dict(dt=DT, start=START, stop=STOP)
     with pytest.raises(TypeError):
-        sttc_surrogate_dist(t1, t2, method="poisson", **base)
+        sttc_surrogate_dist(t1, t2, null="poisson", method="poisson", **base)
     with pytest.raises(TypeError):
-        sttc_surrogate_dist(t1, t2, gen_type="lognormal", **base)
+        sttc_surrogate_dist(t1, t2, null="poisson", gen_type="lognormal", **base)
     with pytest.raises(TypeError):
-        sttc_surrogate_dist(t1, t2, jitter_window=0.1, **base)
+        sttc_surrogate_dist(t1, t2, null="poisson", jitter_window=0.1, **base)
     with pytest.raises(TypeError):
-        sttc_significance(t1, t2, min_shift=0.5, **base)
+        sttc_significance(
+            t1, t2, null="circular_shift", min_shift=0.5, **base
+        )
     with pytest.raises(TypeError):
-        sttc_significance(t1, t2, refractory_1=0.001, **base)
+        sttc_significance(
+            t1, t2, null="circular_shift", refractory_1=0.001, **base
+        )
+
+
+@pytest.mark.parametrize(
+    "func", [sttc_surrogate_dist, sttc_significance, surrogate_support]
+)
+def test_null_is_required(func):
+    # the null is the hypothesis being tested, so it is never implied
+    t1, t2 = _two_trains()
+    with pytest.raises(TypeError, match="null"):
+        func(t1, t2, dt=DT, start=START, stop=STOP)
 
 
 def test_shared_slow_rate_flagged_by_shift_not_by_interval_jitter():
@@ -612,7 +627,9 @@ def test_csm_tail_error_rates():
 
 def test_sttc_significance_rejects_synchrony():
     t1, _ = _two_trains()
-    res = sttc_significance(t1, t1.copy(), dt=DT, start=START, stop=STOP, rng=201)
+    res = sttc_significance(
+        t1, t1.copy(), dt=DT, start=START, stop=STOP, null="circular_shift", rng=201
+    )
     assert res.decision == "reject"
     assert res.reps < 5_000  # early stop well before the cap
     assert res.p_value <= 0.05
@@ -623,7 +640,9 @@ def test_sttc_significance_rejects_synchrony():
 
 def test_sttc_significance_null_pair_not_rejected():
     t1, t2 = _two_trains()
-    res = sttc_significance(t1, t2, dt=DT, start=START, stop=STOP, rng=202)
+    res = sttc_significance(
+        t1, t2, dt=DT, start=START, stop=STOP, null="circular_shift", rng=202
+    )
     # an independent pair is certified quickly; accepting "inconclusive"
     # here once hid the bug that blocked "fail_to_reject" whenever the two
     # tails certified in different chunks
@@ -636,9 +655,15 @@ def test_sttc_significance_null_pair_not_rejected():
 
 def test_sttc_significance_reproducible():
     t1, t2 = _two_trains()
-    a = sttc_significance(t1, t2, dt=DT, start=START, stop=STOP, rng=203)
-    b = sttc_significance(t1, t2, dt=DT, start=START, stop=STOP, rng=203)
-    c = sttc_significance(t1, t2, dt=DT, start=START, stop=STOP, rng=204)
+    a = sttc_significance(
+        t1, t2, dt=DT, start=START, stop=STOP, null="circular_shift", rng=203
+    )
+    b = sttc_significance(
+        t1, t2, dt=DT, start=START, stop=STOP, null="circular_shift", rng=203
+    )
+    c = sttc_significance(
+        t1, t2, dt=DT, start=START, stop=STOP, null="circular_shift", rng=204
+    )
     assert (a.decision, a.reps, a.p_value, a.tail) == (
         b.decision,
         b.reps,
@@ -653,15 +678,25 @@ def test_sttc_significance_invalid_params():
     t1, t2 = _two_trains()
     base = dict(dt=DT, start=START, stop=STOP, rng=1)
     with pytest.raises(ValueError, match="alpha"):
-        sttc_significance(t1, t2, alpha=0.0, **base)
+        sttc_significance(
+            t1, t2, null="circular_shift", alpha=0.0, **base
+        )
     with pytest.raises(ValueError, match="risk_eps"):
-        sttc_significance(t1, t2, risk_eps=1.0, **base)
+        sttc_significance(
+            t1, t2, null="circular_shift", risk_eps=1.0, **base
+        )
     with pytest.raises(ValueError, match="max_reps"):
-        sttc_significance(t1, t2, max_reps=0, **base)
+        sttc_significance(
+            t1, t2, null="circular_shift", max_reps=0, **base
+        )
     with pytest.raises(ValueError, match="min_reps"):
-        sttc_significance(t1, t2, min_reps=100, max_reps=50, **base)
+        sttc_significance(
+            t1, t2, null="circular_shift", min_reps=100, max_reps=50, **base
+        )
     with pytest.raises(ValueError, match="chunk_reps"):
-        sttc_significance(t1, t2, chunk_reps=0, **base)
+        sttc_significance(
+            t1, t2, null="circular_shift", chunk_reps=0, **base
+        )
 
 
 def test_sttc_significance_power_on_synchronized_pairs():
@@ -670,7 +705,8 @@ def test_sttc_significance_power_on_synchronized_pairs():
         a = gen_spike_train(STOP, 5.0, rng=int(rng.integers(1e9)))
         b = np.sort(a + rng.uniform(0.0, DT / 2, a.size))
         res = sttc_significance(
-            a, b, dt=DT, start=START, stop=STOP, rng=int(rng.integers(1e9))
+            a, b, dt=DT, start=START, stop=STOP, null="circular_shift",
+            rng=int(rng.integers(1e9)),
         )
         assert res.decision == "reject"
 
@@ -685,7 +721,7 @@ def test_sttc_significance_unconditional_level():
         a = gen_spike_train(STOP, 3.0, rng=int(rng.integers(1e9)))
         b = gen_spike_train(STOP, 3.0, rng=int(rng.integers(1e9)))
         res = sttc_significance(
-            a, b, dt=0.02, start=START, stop=STOP,
+            a, b, dt=0.02, start=START, stop=STOP, null="circular_shift",
             max_reps=2000, min_reps=50, rng=int(rng.integers(1e9)),
         )
         rejects += res.decision == "reject"
@@ -829,8 +865,14 @@ def test_surrogate_entry_points_reject_saturated_coverage():
     a = np.array([10.0, 30.0, 50.0, 70.0, 90.0])
     b = np.array([20.0, 40.0, 60.0, 80.0])
     with pytest.raises(ValueError, match="saturat"):
-        sttc_surrogate_dist(a, b, dt=60.0, start=0.0, stop=100.0, reps=10, rng=1)
+        sttc_surrogate_dist(
+            a, b, dt=60.0, start=0.0, stop=100.0, null="poisson", reps=10, rng=1
+        )
     with pytest.raises(ValueError, match="saturat"):
-        sttc_significance(a, b, dt=60.0, start=0.0, stop=100.0, rng=1)
+        sttc_significance(
+            a, b, dt=60.0, start=0.0, stop=100.0, null="circular_shift", rng=1
+        )
     with pytest.raises(ValueError, match="saturat"):
-        surrogate_support(a, b, dt=60.0, start=0.0, stop=100.0)
+        surrogate_support(
+            a, b, dt=60.0, start=0.0, stop=100.0, null="circular_shift"
+        )

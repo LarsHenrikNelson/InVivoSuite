@@ -340,7 +340,7 @@ def surrogate_support(
     dt: float | int,
     start: float | int,
     stop: float | int,
-    null: NullModel = "circular_shift",
+    null: NullModel,
 ) -> int | float:
     """Number of distinct surrogate realizations the null model can produce.
 
@@ -359,7 +359,7 @@ def surrogate_support(
         dt (float | int): Coincidence window of the STTC.
         start (float | int): Start of the analysis window.
         stop (float | int): End of the analysis window.
-        null (NullModel, optional): Null model; see ``sttc_surrogate_dist``
+        null (NullModel): Null model; see ``sttc_surrogate_dist``
             and the null config classes. "poisson" and the jitter family
             ("jitter", "interval_jitter", "adaptive_dither", "joint_isi",
             "operational_dither", "operational_joint_isi") draw continuous
@@ -367,7 +367,7 @@ def surrogate_support(
             is the product of the multiset permutation counts of both trains'
             IEIs; "circular_shift" support is the number of admissible
             integer shifts for integer spike times and unbounded for float
-            spike times. Defaults to "circular_shift".
+            spike times.
 
     Returns:
         int | float: Exact number of distinct surrogates (a Python int, which
@@ -441,7 +441,7 @@ def sttc_surrogate_dist(
     dt: float | int,
     start: float | int,
     stop: float | int,
-    null: NullModel = "poisson",
+    null: NullModel,
     reps: int = 1000,
     rng: int | np.random.Generator | None = None,
 ) -> np.ndarray:
@@ -465,9 +465,9 @@ def sttc_surrogate_dist(
         dt (float | int): Coincidence window of the STTC.
         start (float | int): Start of the analysis window.
         stop (float | int): End of the analysis window.
-        null (NullModel, optional): Null model for the surrogates: one of the
-            config classes ``PoissonNull`` (rate-matched renewal; the
-            default), ``ISIShuffleNull``, ``CircularShiftNull``,
+        null (NullModel): Null model for the surrogates: one of the
+            config classes ``PoissonNull`` (rate-matched renewal),
+            ``ISIShuffleNull``, ``CircularShiftNull``,
             ``JitterNull``, ``IntervalJitterNull``, ``AdaptiveDitherNull``,
             ``JointISINull``, ``OperationalDitherNull`` or
             ``OperationalJointISINull``, or the name
@@ -475,8 +475,11 @@ def sttc_surrogate_dist(
             and their parameters; ``JitterNull.window``,
             ``IntervalJitterNull.width``, ``JointISINull.dither``,
             ``OperationalDitherNull.dither`` and
-            ``OperationalJointISINull.dither`` default to ``4 * dt``.
-            Defaults to "poisson".
+            ``OperationalJointISINull.dither`` default to ``4 * dt``. That
+            is a full width for the first two (``+/- 2 * dt`` for
+            ``JitterNull``, the bin width for ``IntervalJitterNull``) but
+            a half-width for the dithers (up to ``+/- 4 * dt``). Required:
+            the null is the hypothesis being tested.
         reps (int, optional): Number of surrogate pairs. Defaults to 1000.
         rng (int | np.random.Generator | None, optional): Seed or generator for
             the surrogates. Defaults to None.
@@ -513,7 +516,7 @@ def sttc_significance(
     dt: float | int,
     start: float | int,
     stop: float | int,
-    null: NullModel = "circular_shift",
+    null: NullModel,
     alpha: float = 0.05,
     risk_eps: float = 0.05,
     max_reps: int = 10_000,
@@ -554,10 +557,12 @@ def sttc_significance(
             the spike times.
         start (float | int): Start of the analysis window.
         stop (float | int): End of the analysis window.
-        null (NullModel, optional): Null model for the surrogates; see
-            ``sttc_surrogate_dist`` and the null config classes.
-            "circular_shift" is the default because it preserves spike counts
-            and rate co-modulation. Defaults to "circular_shift".
+        null (NullModel): Null model for the surrogates; see
+            ``sttc_surrogate_dist`` and the null config classes. Required,
+            because it defines what a "reject" means: "circular_shift"
+            tests for any relation between the trains, including shared
+            slow rate modulation, while "interval_jitter" tests for
+            synchrony beyond rate changes slower than its width.
         alpha (float, optional): Significance threshold of the two-sided test.
             Pre-registered: changing it requires re-running. Defaults to 0.05.
         risk_eps (float, optional): Uniform bound on the resampling risk

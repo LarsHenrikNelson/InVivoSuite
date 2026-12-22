@@ -39,6 +39,12 @@ criteria live in `ROADMAP.md` and `roadmap/`.
   fixed in real time, so the joint ISI histogram is not mixed with the
   rate profile. Takes the same rate profiles as `"operational_dither"`
   and the same `symmetric` option as `"joint_isi"`.
+- **The STTC null is now a required argument**: `sttc_surrogate_dist`,
+  `sttc_significance` and `surrogate_support` no longer default to a null
+  (previously `"poisson"`, `"circular_shift"` and `"circular_shift"`),
+  because the null defines the hypothesis being tested. Pass the old name
+  to reproduce earlier results. The docstrings now say that the circular
+  shift does *not* preserve rate modulation shared by the trains.
 
 ## 2026.05.05
 

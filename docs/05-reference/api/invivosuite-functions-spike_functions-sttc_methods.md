@@ -93,7 +93,7 @@ therefore always means "unmeasurable", never "uncorrelated".
 [source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/spike_functions/sttc_methods.py#L337)
 
 ```python
-surrogate_support(spk_times_1: np.ndarray, spk_times_2: np.ndarray, dt: float | int, start: float | int, stop: float | int, null: NullModel = 'circular_shift') -> int | float
+surrogate_support(spk_times_1: np.ndarray, spk_times_2: np.ndarray, dt: float | int, start: float | int, stop: float | int, null: NullModel) -> int | float
 ```
 
 Number of distinct surrogate realizations the null model can produce.
@@ -114,7 +114,7 @@ different surrogates can yield the same coefficient.
 - **dt** (`float | int`) — Coincidence window of the STTC.
 - **start** (`float | int`) — Start of the analysis window.
 - **stop** (`float | int`) — End of the analysis window.
-- **null** (`NullModel`, default: `'circular_shift'`) — Null model; see ``sttc_surrogate_dist`` and the null config classes. "poisson" and the jitter family ("jitter", "interval_jitter", "adaptive_dither", "joint_isi", "operational_dither", "operational_joint_isi") draw continuous ensembles (unbounded support); "isi_shuffle" support is the product of the multiset permutation counts of both trains' IEIs; "circular_shift" support is the number of admissible integer shifts for integer spike times and unbounded for float spike times. Defaults to "circular_shift".
+- **null** (`NullModel`) — Null model; see ``sttc_surrogate_dist`` and the null config classes. "poisson" and the jitter family ("jitter", "interval_jitter", "adaptive_dither", "joint_isi", "operational_dither", "operational_joint_isi") draw continuous ensembles (unbounded support); "isi_shuffle" support is the product of the multiset permutation counts of both trains' IEIs; "circular_shift" support is the number of admissible integer shifts for integer spike times and unbounded for float spike times.
 
 **Returns:**
 
@@ -127,7 +127,7 @@ different surrogates can yield the same coefficient.
 [source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/spike_functions/sttc_methods.py#L438)
 
 ```python
-sttc_surrogate_dist(spk_times_1: np.ndarray, spk_times_2: np.ndarray, dt: float | int, start: float | int, stop: float | int, null: NullModel = 'poisson', reps: int = 1000, rng: int | np.random.Generator | None = None) -> np.ndarray
+sttc_surrogate_dist(spk_times_1: np.ndarray, spk_times_2: np.ndarray, dt: float | int, start: float | int, stop: float | int, null: NullModel, reps: int = 1000, rng: int | np.random.Generator | None = None) -> np.ndarray
 ```
 
 Null distribution of the STTC between two spike trains.
@@ -151,7 +151,7 @@ warning.
 - **dt** (`float | int`) — Coincidence window of the STTC.
 - **start** (`float | int`) — Start of the analysis window.
 - **stop** (`float | int`) — End of the analysis window.
-- **null** (`NullModel`, default: `'poisson'`) — Null model for the surrogates: one of the config classes ``PoissonNull`` (rate-matched renewal; the default), ``ISIShuffleNull``, ``CircularShiftNull``, ``JitterNull``, ``IntervalJitterNull``, ``AdaptiveDitherNull``, ``JointISINull``, ``OperationalDitherNull`` or ``OperationalJointISINull``, or the name string of one of them. The class docstrings describe the models and their parameters; ``JitterNull.window``, ``IntervalJitterNull.width``, ``JointISINull.dither``, ``OperationalDitherNull.dither`` and ``OperationalJointISINull.dither`` default to ``4 * dt``. Defaults to "poisson".
+- **null** (`NullModel`) — Null model for the surrogates: one of the config classes ``PoissonNull`` (rate-matched renewal), ``ISIShuffleNull``, ``CircularShiftNull``, ``JitterNull``, ``IntervalJitterNull``, ``AdaptiveDitherNull``, ``JointISINull``, ``OperationalDitherNull`` or ``OperationalJointISINull``, or the name string of one of them. The class docstrings describe the models and their parameters; ``JitterNull.window``, ``IntervalJitterNull.width``, ``JointISINull.dither``, ``OperationalDitherNull.dither`` and ``OperationalJointISINull.dither`` default to ``4 * dt``. That is a full width for the first two (``+/- 2 * dt`` for ``JitterNull``, the bin width for ``IntervalJitterNull``) but a half-width for the dithers (up to ``+/- 4 * dt``). Required: the null is the hypothesis being tested.
 - **reps** (`int`, default: `1000`) — Number of surrogate pairs. Defaults to 1000.
 - **rng** (`int | np.random.Generator | None`, default: `None`) — Seed or generator for the surrogates. Defaults to None.
 
@@ -161,10 +161,10 @@ warning.
 
 ### `sttc_significance`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/spike_functions/sttc_methods.py#L510)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/spike_functions/sttc_methods.py#L513)
 
 ```python
-sttc_significance(spk_times_1: np.ndarray, spk_times_2: np.ndarray, dt: float | int, start: float | int, stop: float | int, null: NullModel = 'circular_shift', alpha: float = 0.05, risk_eps: float = 0.05, max_reps: int = 10000, min_reps: int = 100, rng: int | np.random.Generator | None = None, chunk_reps: int = 128) -> SttcSignificanceResult
+sttc_significance(spk_times_1: np.ndarray, spk_times_2: np.ndarray, dt: float | int, start: float | int, stop: float | int, null: NullModel, alpha: float = 0.05, risk_eps: float = 0.05, max_reps: int = 10000, min_reps: int = 100, rng: int | np.random.Generator | None = None, chunk_reps: int = 128) -> SttcSignificanceResult
 ```
 
 Sequential significance decision for an STTC pair with early stopping.
@@ -199,7 +199,7 @@ approximately ``alpha``.
 - **dt** (`float | int`) — Coincidence window of the STTC, in the same unit as the spike times.
 - **start** (`float | int`) — Start of the analysis window.
 - **stop** (`float | int`) — End of the analysis window.
-- **null** (`NullModel`, default: `'circular_shift'`) — Null model for the surrogates; see ``sttc_surrogate_dist`` and the null config classes. "circular_shift" is the default because it preserves spike counts and rate co-modulation. Defaults to "circular_shift".
+- **null** (`NullModel`) — Null model for the surrogates; see ``sttc_surrogate_dist`` and the null config classes. Required, because it defines what a "reject" means: "circular_shift" tests for any relation between the trains, including shared slow rate modulation, while "interval_jitter" tests for synchrony beyond rate changes slower than its width.
 - **alpha** (`float`, default: `0.05`) — Significance threshold of the two-sided test. Pre-registered: changing it requires re-running. Defaults to 0.05.
 - **risk_eps** (`float`, default: `0.05`) — Uniform bound on the resampling risk (probability of a decision differing from the exhaustive one). Defaults to 0.05.
 - **max_reps** (`int`, default: `10000`) — Truncation point; "inconclusive" beyond it. Defaults to 10000.
