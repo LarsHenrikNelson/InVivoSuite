@@ -36,7 +36,7 @@ extract_spike_phase_data(phase_dict: dict[str, np.ndarray], spike_times: np.ndar
 
 ### `ppc_support`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/spike_lfp_functions/spike_phase.py#L229)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/spike_lfp_functions/spike_phase.py#L233)
 
 ```python
 ppc_support(phase_trace: np.ndarray, spike_bins: np.ndarray, null: NullModel = 'circular_shift') -> int | float
@@ -61,7 +61,7 @@ finer than ``2 / (support + 1)`` no matter how many reps are drawn.
 
 ### `ppc_surrogate_dist`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/spike_lfp_functions/spike_phase.py#L256)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/spike_lfp_functions/spike_phase.py#L260)
 
 ```python
 ppc_surrogate_dist(phase_trace: np.ndarray, spike_bins: np.ndarray, null: NullModel = 'circular_shift', reps: int = 1000, rng: int | np.random.Generator | None = None) -> np.ndarray
@@ -74,10 +74,12 @@ Every surrogate shifts the whole spike train rigidly by a random
 at the shifted positions, so the spike train and the trace are preserved
 exactly and only their relative alignment is randomized. This is the
 shift-predictor null for spike-LFP phase coupling: it preserves the
-cell's firing pattern (bursts, rate co-modulation with the LFP envelope)
-and the trace's non-uniform phase marginal, so neither can inflate
-significance - the failure mode of naive thresholds on the
-leptokurtotic PPC distribution.
+cell's firing pattern (bursts, its own rate modulation) and the trace's
+non-uniform phase marginal, so neither can inflate significance - the
+failure mode of naive thresholds on the leptokurtotic PPC distribution.
+Co-modulation of the firing rate with the LFP envelope is not
+preserved, but the PPC reads only phases: in simulations such
+co-modulation without phase coupling did not raise the rejection rate.
 
 Two equivalences worth knowing: shifting the spikes by ``k * nperseg``
 wideband samples is exactly this null with shift ``k`` bins (the
@@ -106,7 +108,7 @@ explicit ``min_shift``.
 
 ### `ppc_significance`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/spike_lfp_functions/spike_phase.py#L326)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/spike_lfp_functions/spike_phase.py#L332)
 
 ```python
 ppc_significance(phase_trace: np.ndarray, spike_bins: np.ndarray, null: NullModel = 'circular_shift', alpha: float = 0.05, risk_eps: float = 0.05, max_reps: int = 10000, min_reps: int = 100, rng: int | np.random.Generator | None = None, chunk_reps: int = 128) -> SignificanceResult

@@ -96,9 +96,13 @@ def extract_spike_phase_data(
 # draws. Shifting keeps the spike train (ISIs, bursts, rate) and the trace
 # rigid and only randomizes their relative alignment, making it the
 # appropriate null for fine-timing phase coupling: within-burst phase
-# similarity and slow rate co-modulation are preserved by construction and
-# therefore cannot inflate significance (the failure mode of naive
-# iid-phase thresholds on the leptokurtotic PPC distribution).
+# similarity is preserved by construction and therefore cannot inflate
+# significance (the failure mode of naive iid-phase thresholds on the
+# leptokurtotic PPC distribution). Co-modulation of the firing rate with
+# the LFP envelope is NOT preserved, since the shift breaks that alignment
+# too; the PPC reads only phases, and in simulations such co-modulation
+# without phase coupling did not raise the rejection rate
+# (``roadmap/surrogate-guide.md``).
 # ---------------------------------------------------------------------
 
 
@@ -267,10 +271,12 @@ def ppc_surrogate_dist(
     at the shifted positions, so the spike train and the trace are preserved
     exactly and only their relative alignment is randomized. This is the
     shift-predictor null for spike-LFP phase coupling: it preserves the
-    cell's firing pattern (bursts, rate co-modulation with the LFP envelope)
-    and the trace's non-uniform phase marginal, so neither can inflate
-    significance - the failure mode of naive thresholds on the
-    leptokurtotic PPC distribution.
+    cell's firing pattern (bursts, its own rate modulation) and the trace's
+    non-uniform phase marginal, so neither can inflate significance - the
+    failure mode of naive thresholds on the leptokurtotic PPC distribution.
+    Co-modulation of the firing rate with the LFP envelope is not
+    preserved, but the PPC reads only phases: in simulations such
+    co-modulation without phase coupling did not raise the rejection rate.
 
     Two equivalences worth knowing: shifting the spikes by ``k * nperseg``
     wideband samples is exactly this null with shift ``k`` bins (the
