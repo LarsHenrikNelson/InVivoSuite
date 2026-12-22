@@ -127,18 +127,23 @@ class ISIShuffleNull(NamedTuple):
 
     Both trains keep their observed inter-event intervals, permuted
     independently and anchored at the observed first spike. Destroys
-    synchrony but not the IEI distribution; does not preserve rate
-    co-modulation, which makes this null anti-conservative under slow rate
-    drift.
+    synchrony but not the IEI distribution. Rate modulation is not preserved
+    either, neither each train's own nor what the trains share, so shared
+    slow drift is flagged as synchrony.
     """
 
 
 class CircularShiftNull(NamedTuple):
-    """Circular time-shift null, the most conservative option.
+    """Circular time-shift null: tests for any relation between the trains.
 
     Train 1 is kept fixed and train 2 is rotated by a random shift in
     ``[min_shift, (stop - start) - min_shift]``, which preserves spike counts
-    and inter-event intervals exactly, including rate co-modulation. Integer
+    and, except at the wrap point, inter-event intervals, bursts and each
+    train's own rate modulation. The alignment between the trains is
+    destroyed at every time scale, so rate modulation *shared* by the
+    trains (slow drift, state changes) is not preserved and is flagged like
+    fine synchrony; use ``IntervalJitterNull`` to test for synchrony beyond
+    slow co-modulation. Integer
     spike times receive integer shifts, so about
     ``span - 2 * min_shift + 1`` distinct surrogates exist on the sample
     grid (see ``surrogate_support``); float spike times admit a continuum.

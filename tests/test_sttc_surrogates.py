@@ -14,6 +14,7 @@ from invivosuite.functions.spike_functions.sttc_methods import (
     CircularShiftNull,
     ISIShuffleNull,
     JitterNull,
+    NullName,
     PoissonNull,
     run_T,
     sttc,
@@ -477,6 +478,35 @@ def test_old_style_flat_kwargs_are_gone():
         sttc_significance(t1, t2, min_shift=0.5, **base)
     with pytest.raises(TypeError):
         sttc_significance(t1, t2, refractory_1=0.001, **base)
+
+
+def test_shared_slow_rate_flagged_by_shift_not_by_interval_jitter():
+    # Independent spiking with a shared aperiodic slow rate (2 s smoothing):
+    # the circular shift breaks the shared modulation and flags it, the
+    # interval jitter keeps it. A periodic rate would not do: circular
+    # shifts partly re-align it.
+    stop, dt = 300.0, 0.025
+    grid = np.linspace(0.0, stop, 30_001)
+    lags = np.arange(-800, 801) * 0.01
+    kernel = np.exp(-0.5 * (lags / 2.0) ** 2)
+    rejects: dict[NullName, int] = {"circular_shift": 0, "interval_jitter": 0}
+    for i in range(20):
+        rng = np.random.default_rng([i, 3])
+        drift = np.convolve(rng.normal(size=grid.size), kernel, mode="same")
+        rate = 5.0 * np.exp(0.6 * drift / drift.std())
+        trains = []
+        for _ in range(2):
+            x = np.sort(rng.uniform(0.0, stop, rng.poisson(rate.max() * stop)))
+            keep = rng.uniform(0.0, rate.max(), x.size) < np.interp(x, grid, rate)
+            trains.append(x[keep])
+        observed = sttc(*trains, dt, 0.0, stop)[0]
+        for null in rejects:
+            dist = sttc_surrogate_dist(
+                *trains, dt=dt, start=0.0, stop=stop, null=null, reps=200, rng=i
+            )
+            rejects[null] += surrogate_p_value(observed, dist) <= 0.05
+    assert rejects["circular_shift"] >= 16
+    assert rejects["interval_jitter"] <= 4  # expected ~ alpha * 20 = 1
 
 
 def test_unknown_null_name_raises():

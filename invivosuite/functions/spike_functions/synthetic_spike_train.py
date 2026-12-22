@@ -186,8 +186,9 @@ def circular_shift_train(
 
     Every spike is moved by ``shift`` on the periodic window ``[start, stop)``
     (with wrap-around), which preserves the spike count and the exact sequence
-    of inter-event intervals. Slow temporal structure and rate co-modulation
-    are preserved, making this the most conservative of the surrogate methods.
+    of inter-event intervals (except at the wrap point). The train's own slow
+    temporal structure is preserved, but its alignment with other trains is
+    not, so shared rate modulation is not part of this null.
     The number of distinct surrogates is limited by the shift grid: integer
     spike times admit about ``stop - start`` distinct integer shifts (fewer
     once the border shifts are excluded), while float spike times admit a

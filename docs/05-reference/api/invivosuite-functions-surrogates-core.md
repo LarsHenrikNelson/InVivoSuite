@@ -50,19 +50,24 @@ IEI-permutation null.
 
 Both trains keep their observed inter-event intervals, permuted
 independently and anchored at the observed first spike. Destroys
-synchrony but not the IEI distribution; does not preserve rate
-co-modulation, which makes this null anti-conservative under slow rate
-drift.
+synchrony but not the IEI distribution. Rate modulation is not preserved
+either, neither each train's own nor what the trains share, so shared
+slow drift is flagged as synchrony.
 
 ### `CircularShiftNull`
 
 [source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/core.py#L136)
 
-Circular time-shift null, the most conservative option.
+Circular time-shift null: tests for any relation between the trains.
 
 Train 1 is kept fixed and train 2 is rotated by a random shift in
 ``[min_shift, (stop - start) - min_shift]``, which preserves spike counts
-and inter-event intervals exactly, including rate co-modulation. Integer
+and, except at the wrap point, inter-event intervals, bursts and each
+train's own rate modulation. The alignment between the trains is
+destroyed at every time scale, so rate modulation *shared* by the
+trains (slow drift, state changes) is not preserved and is flagged like
+fine synchrony; use ``IntervalJitterNull`` to test for synchrony beyond
+slow co-modulation. Integer
 spike times receive integer shifts, so about
 ``span - 2 * min_shift + 1`` distinct surrogates exist on the sample
 grid (see ``surrogate_support``); float spike times admit a continuum.
@@ -73,7 +78,7 @@ grid (see ``surrogate_support``); float spike times admit a continuum.
 
 ### `Trains`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/core.py#L208)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/core.py#L213)
 
 Two sorted spike trains on a shared, validated analysis window.
 
@@ -85,7 +90,7 @@ Two sorted spike trains on a shared, validated analysis window.
 
 ### `NullPrep`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/core.py#L258)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/core.py#L263)
 
 Validated inputs and per-null constants for surrogate generation.
 
@@ -100,7 +105,7 @@ Validated inputs and per-null constants for surrogate generation.
 
 ### `SurrogateDraw`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/core.py#L606)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/core.py#L611)
 
 Surrogate spike trains for one chunk of draws.
 
@@ -113,7 +118,7 @@ leaves ``mat1 = None`` (train 1 is kept fixed by definition).
 
 ### `SurrogateStream`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/core.py#L623)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/core.py#L628)
 
 ```python
 SurrogateStream(prep: NullPrep, rng: int | np.random.Generator | None)
@@ -134,7 +139,7 @@ consumption pattern.
 
 #### `SurrogateStream.draw`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/core.py#L641)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/core.py#L646)
 
 ```python
 draw(rows: int) -> SurrogateDraw
@@ -174,7 +179,7 @@ Number of distinct permutations of a sequence (multinomial count).
 
 ### `as_null_model`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/core.py#L191)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/core.py#L196)
 
 ```python
 as_null_model(null: NullModel) -> NullConfig
@@ -184,7 +189,7 @@ Normalize a ``null`` argument to a null-model config instance.
 
 ### `prepare_trains`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/core.py#L227)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/core.py#L232)
 
 ```python
 prepare_trains(spk_times_1: np.ndarray, spk_times_2: np.ndarray, start: float | int, stop: float | int) -> Trains
@@ -205,7 +210,7 @@ Sort, convert and validate two spike trains on a common window.
 
 ### `null_prep`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/core.py#L294)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/core.py#L299)
 
 ```python
 null_prep(trains: Trains, null: NullModel, scale: float | None = None, default_min_shift: float | None = None, default_jitter_window: float | None = None) -> NullPrep
@@ -232,7 +237,7 @@ default must pass the values explicitly.
 
 ### `prepare_null`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/core.py#L519)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/core.py#L524)
 
 ```python
 prepare_null(spk_times_1: np.ndarray, spk_times_2: np.ndarray, start: float | int, stop: float | int, null: NullModel, **kwargs) -> NullPrep
@@ -242,7 +247,7 @@ One-shot ``prepare_trains`` + ``null_prep`` (see ``null_prep``).
 
 ### `support_from_prep`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/core.py#L697)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/core.py#L702)
 
 ```python
 support_from_prep(prep: NullPrep) -> int | float
@@ -252,7 +257,7 @@ Distinct surrogate realizations available under the prepared null.
 
 ### `warn_limited_support`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/core.py#L712)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/core.py#L717)
 
 ```python
 warn_limited_support(support: int | float, method: str, label: str, value: int) -> None
