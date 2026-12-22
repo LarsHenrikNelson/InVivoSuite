@@ -60,13 +60,14 @@ def _dense_design(bins, basis, n_filters, shared, cov, n_bands, n):
 
 @pytest.mark.parametrize("shared", [False, True])
 @pytest.mark.parametrize("lag_dependent", [False, True])
-def test_likelihood_matches_dense_design(shared, lag_dependent):
+@pytest.mark.parametrize("n_cov", [0, 3])
+def test_likelihood_matches_dense_design(shared, lag_dependent, n_cov):
     rng = np.random.default_rng(3)
     n, n_filters = 400, 1 if shared else 2
     basis = _raised_cosines(20, 4)
     np.testing.assert_allclose(basis.sum(axis=1), 1.0)
-    bins = np.flatnonzero(rng.random(n) < 0.15)
-    cov = rng.standard_normal((n, 3))
+    bins = np.flatnonzero(rng.random(n) < 0.08)
+    cov = rng.standard_normal((n, n_cov))
     n_bands = 5 if lag_dependent else 1
     x = _dense_design(bins, basis, n_filters, shared, cov, n_bands, n)
     coef = 0.3 * rng.standard_normal(x.shape[1])

@@ -33,9 +33,58 @@ equations directly instead of building a design matrix.
 
 ## Classes
 
-### `GLMFit`
+### `GLMNull`
 
 [source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/glm.py#L45)
+
+Point-process GLM null: tests for synchrony beyond a fitted model.
+
+A GLM is fitted to each train separately (see ``fit_glm``) and both
+trains are simulated anew from their fits, independently of each other.
+A rejection therefore means more synchrony than the firing patterns and
+the supplied covariates explain. Spikes are not moved but redrawn, so
+the null is not limited to synchrony finer than the ISIs, unlike
+``AdaptiveDitherNull`` and ``JointISINull``.
+
+Preserved, as far as the model describes them: mean rate, refractory
+period, ISI distribution, bursts, and the dependence on the covariates.
+Destroyed: everything else, including rate modulation that no covariate
+describes. *Without covariates, shared slow drift is flagged as
+synchrony*, as with ``CircularShiftNull``.
+
+Covariates act on the log intensity and have to enter in the right
+shape. For a rate profile pass its logarithm and the rate itself as two
+covariates: the logarithm alone leaves shared drive unexplained if the
+drive affects only part of a unit's spikes. The fit time grows steeply
+with the number of covariates, so use a few, not a long spline basis.
+Check ``fit_glm(...).ks_pvalue`` for each unit before trusting the null;
+it judges the ISIs, not the covariates.
+
+Example with the other recorded units as covariate::
+
+    rates = PopulationRate(trains, start, stop).pair(3, 8)
+    covariates = [
+        (t, np.column_stack([np.log(r + 0.01 * r.mean()), r]))
+        for t, r in (rates.rate_1, rates.rate_2)
+    ]
+    null = GLMNull(0.1, covariates_1=covariates[0], covariates_2=covariates[1])
+
+Spike counts vary between surrogates. ``RuntimeError`` is raised if a
+simulated train runs away.
+
+**Attributes:**
+
+- **history** (`float | None`) — How far back past spikes affect the intensity, in the unit of the spike times; should cover the ISIs within bursts (0.1 s suits most units). Required: ``None`` raises an error. ``0`` fits no history and needs ``bin_size``.
+- **bin_size** (`float | None`) — Width of the time bins, shorter than the shortest ISI; ``None`` uses ``history / 100``. Defaults to None.
+- **recent_spikes** (`int | None`) — Number of most recent spikes that affect the intensity; ``None`` is the published model, in which all spikes within ``history`` add up. That model runs away on many bursty units. Defaults to 2.
+- **covariates_1,** (`covariates_2 (tuple[np.ndarray, np.ndarray] | None`) — Covariates of train 1 / train 2 as ``(times, values)``; see ``fit_glm``. Defaults to None.
+- **lag_dependent** (`bool`) — Let the covariate effects vary with the time since the last spike. ``False`` is the published model, which underestimates a drive that triggers bursts and then flags it as synchrony. Defaults to True.
+- **n_basis** (`int`) — Number of raised cosines per history filter. Defaults to 8.
+- **ridge** (`float`) — Penalty on the squared coefficients. Defaults to 1.0.
+
+### `GLMFit`
+
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/glm.py#L114)
 
 Fitted point-process GLM of one spike train (see ``fit_glm``).
 
@@ -58,7 +107,7 @@ Fitted point-process GLM of one spike train (see ``fit_glm``).
 
 ### `fit_glm`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/glm.py#L135)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/glm.py#L204)
 
 ```python
 fit_glm(spk_times: np.ndarray, start: float, stop: float, history: float, bin_size: float | None = None, recent_spikes: int | None = 2, covariates: tuple[np.ndarray, np.ndarray] | None = None, lag_dependent: bool = True, n_basis: int = 8, ridge: float = 1.0) -> GLMFit
@@ -85,7 +134,7 @@ Fit a point-process GLM to one spike train.
 
 ### `simulate_glm`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/glm.py#L294)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/glm.py#L363)
 
 ```python
 simulate_glm(fit: GLMFit, rows: int, rng: int | np.random.Generator | None = None) -> tuple[np.ndarray, np.ndarray]

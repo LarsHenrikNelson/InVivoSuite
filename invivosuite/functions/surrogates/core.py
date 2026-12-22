@@ -9,8 +9,9 @@ defined here; the jitter family (``JitterNull``, ``IntervalJitterNull``,
 ``AdaptiveDitherNull``) lives in ``surrogates.jitter``, the joint-ISI
 dither (``JointISINull``) in ``surrogates.joint_isi`` and the
 operational-time dithers (``OperationalDitherNull``,
-``OperationalJointISINull``) in ``surrogates.operational`` and the pattern
-jitter (``PatternJitterNull``) in ``surrogates.pattern``.
+``OperationalJointISINull``) in ``surrogates.operational``, the pattern
+jitter (``PatternJitterNull``) in ``surrogates.pattern`` and the
+point-process GLM (``GLMNull``) in ``surrogates.glm``.
 
 The generation code was moved verbatim from ``sttc_methods.py``, so the
 random consumption pattern (and therefore every seeded null distribution)
@@ -24,6 +25,7 @@ from typing import Literal, NamedTuple
 
 import numpy as np
 
+from .glm import GLMNull, fit_glm, simulate_glm
 from .jitter import (
     AdaptiveDitherNull,
     IntervalJitterNull,
@@ -163,7 +165,7 @@ class CircularShiftNull(NamedTuple):
 NullName = Literal[
     "poisson", "isi_shuffle", "circular_shift", "jitter", "interval_jitter",
     "adaptive_dither", "joint_isi", "operational_dither",
-    "operational_joint_isi", "pattern_jitter",
+    "operational_joint_isi", "pattern_jitter", "glm",
 ]
 #: A null-model config instance.
 NullConfig = (
@@ -177,6 +179,7 @@ NullConfig = (
     | OperationalDitherNull
     | OperationalJointISINull
     | PatternJitterNull
+    | GLMNull
 )
 #: A null model: one of the config classes or its name string.
 NullModel = NullName | NullConfig
@@ -194,6 +197,7 @@ _NULL_MODELS: dict[str, type] = {
     "operational_dither": OperationalDitherNull,
     "operational_joint_isi": OperationalJointISINull,
     "pattern_jitter": PatternJitterNull,
+    "glm": GLMNull,
 }
 
 
@@ -542,6 +546,26 @@ def null_prep(
             "pattern_jitter", t1, t2, scale, start, stop, span, was_int, preps
         )
 
+    if isinstance(null, GLMNull):
+        if null.history is None:
+            raise ValueError(
+                "GLMNull needs history, the time over which past spikes "
+                "affect the intensity: pass GLMNull(history=...) with a "
+                "value above the within-burst ISIs."
+            )
+        fits = tuple(
+            fit_glm(
+                times, start, stop, history=float(null.history),
+                bin_size=null.bin_size, recent_spikes=null.recent_spikes,
+                covariates=covariates, lag_dependent=bool(null.lag_dependent),
+                n_basis=int(null.n_basis), ridge=float(null.ridge),
+            )
+            for times, covariates in (
+                (t1, null.covariates_1), (t2, null.covariates_2)
+            )
+        )
+        return NullPrep("glm", t1, t2, scale, start, stop, span, was_int, fits)
+
     # JitterNull is the only remaining null model.
     window = default_jitter_window if null.window is None else float(null.window)
     if window is None:
@@ -645,8 +669,9 @@ class SurrogateDraw(NamedTuple):
     """Surrogate spike trains for one chunk of draws.
 
     Which fields are populated depends on the null model: the renewal null
-    (``poisson``) returns ragged rows as ``mat``/``counts`` pairs (``mat``
-    holds the full cumsum draw, ``counts`` the spikes inside the window);
+    (``poisson``) and the ``glm`` null return ragged rows as
+    ``mat``/``counts`` pairs (only the first ``counts`` entries of a row
+    are spikes inside the window);
     ``isi_shuffle`` and the jitter family return fixed-width matrices with
     ``counts = None``; the circular-shift null shifts only train 2 and
     leaves ``mat1 = None`` (train 1 is kept fixed by definition).
@@ -733,6 +758,11 @@ class SurrogateStream:
             mat1 = _pattern_chunk(rows, pp1, start, stop, rng)
             mat2 = _pattern_chunk(rows, pp2, start, stop, rng)
             return SurrogateDraw(mat1, None, mat2, None)
+        if prep.method == "glm":
+            fit1, fit2 = prep.params
+            mat1, counts1 = simulate_glm(fit1, rows, rng)
+            mat2, counts2 = simulate_glm(fit2, rows, rng)
+            return SurrogateDraw(mat1, counts1, mat2, counts2)
         # pragma: no cover - null_prep already rejects these
         raise ValueError(f"Unknown method '{prep.method}'.")
 
@@ -752,7 +782,7 @@ def support_from_prep(prep: NullPrep) -> int | float:
         log_count = sum(p.log_count for p in prep.params)
         # beyond float precision the count is no longer exact, nor a limit
         return round(math.exp(log_count)) if log_count < 34 else np.inf
-    # "poisson" and the jitter family have continuous degrees of freedom
+    # "poisson", "glm" and the jitter family have continuous degrees of freedom
     return np.inf
 
 

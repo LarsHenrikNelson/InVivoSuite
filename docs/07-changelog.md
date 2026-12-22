@@ -45,6 +45,15 @@ criteria live in `ROADMAP.md` and `roadmap/`.
   beyond a shared slow rate, without a burst detector. `history` must be
   given. By default only the burst onset has to stay in its bin;
   `anchor="spike"` is the published constraint.
+- **Point-process GLM null** (`GLMNull`, `"glm"`; after Truccolo et al.
+  2005 and Pillow et al. 2008): both trains are simulated from models fitted
+  to their own recent spikes and optional covariates, so a rejection means
+  synchrony beyond firing pattern and covariates. `history` must be given.
+  `fit_glm` and `simulate_glm` are available on their own; the fit reports a
+  time-rescaling goodness of fit. By default only the last two spikes affect
+  the intensity and covariate effects depend on the time since the last
+  spike; `recent_spikes=None` and `lag_dependent=False` restore the
+  published model, whose simulations run away on many bursty units.
 - **Population rate profiles** (`functions.surrogates.PopulationRate`):
   builds `rate_1` / `rate_2` for the operational-time nulls from the other
   recorded units, for recordings without trials. Leaves out both tested

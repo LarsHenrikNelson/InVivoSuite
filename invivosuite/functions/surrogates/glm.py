@@ -34,12 +34,81 @@ import numpy as np
 from numba import njit, prange
 from scipy import stats
 
-__all__ = ["GLMFit", "fit_glm", "simulate_glm"]
+__all__ = ["GLMFit", "GLMNull", "fit_glm", "simulate_glm"]
 
 #: Bounds on the log intensity per bin, against overflow while fitting.
 _MIN_ETA, _MAX_ETA = -30.0, 20.0
 _MAX_ITER = 100
 _MAX_EMPTY_REDRAWS = 1000
+
+
+class GLMNull(NamedTuple):
+    """Point-process GLM null: tests for synchrony beyond a fitted model.
+
+    A GLM is fitted to each train separately (see ``fit_glm``) and both
+    trains are simulated anew from their fits, independently of each other.
+    A rejection therefore means more synchrony than the firing patterns and
+    the supplied covariates explain. Spikes are not moved but redrawn, so
+    the null is not limited to synchrony finer than the ISIs, unlike
+    ``AdaptiveDitherNull`` and ``JointISINull``.
+
+    Preserved, as far as the model describes them: mean rate, refractory
+    period, ISI distribution, bursts, and the dependence on the covariates.
+    Destroyed: everything else, including rate modulation that no covariate
+    describes. *Without covariates, shared slow drift is flagged as
+    synchrony*, as with ``CircularShiftNull``.
+
+    Covariates act on the log intensity and have to enter in the right
+    shape. For a rate profile pass its logarithm and the rate itself as two
+    covariates: the logarithm alone leaves shared drive unexplained if the
+    drive affects only part of a unit's spikes. The fit time grows steeply
+    with the number of covariates, so use a few, not a long spline basis.
+    Check ``fit_glm(...).ks_pvalue`` for each unit before trusting the null;
+    it judges the ISIs, not the covariates.
+
+    Example with the other recorded units as covariate::
+
+        rates = PopulationRate(trains, start, stop).pair(3, 8)
+        covariates = [
+            (t, np.column_stack([np.log(r + 0.01 * r.mean()), r]))
+            for t, r in (rates.rate_1, rates.rate_2)
+        ]
+        null = GLMNull(0.1, covariates_1=covariates[0], covariates_2=covariates[1])
+
+    Spike counts vary between surrogates. ``RuntimeError`` is raised if a
+    simulated train runs away.
+
+    Attributes:
+        history (float | None): How far back past spikes affect the
+            intensity, in the unit of the spike times; should cover the ISIs
+            within bursts (0.1 s suits most units). Required: ``None``
+            raises an error. ``0`` fits no history and needs ``bin_size``.
+        bin_size (float | None): Width of the time bins, shorter than the
+            shortest ISI; ``None`` uses ``history / 100``. Defaults to None.
+        recent_spikes (int | None): Number of most recent spikes that affect
+            the intensity; ``None`` is the published model, in which all
+            spikes within ``history`` add up. That model runs away on many
+            bursty units. Defaults to 2.
+        covariates_1, covariates_2 (tuple[np.ndarray, np.ndarray] | None):
+            Covariates of train 1 / train 2 as ``(times, values)``; see
+            ``fit_glm``. Defaults to None.
+        lag_dependent (bool): Let the covariate effects vary with the time
+            since the last spike. ``False`` is the published model, which
+            underestimates a drive that triggers bursts and then flags it as
+            synchrony. Defaults to True.
+        n_basis (int): Number of raised cosines per history filter.
+            Defaults to 8.
+        ridge (float): Penalty on the squared coefficients. Defaults to 1.0.
+    """
+
+    history: float | None = None
+    bin_size: float | None = None
+    recent_spikes: int | None = 2
+    covariates_1: tuple[np.ndarray, np.ndarray] | None = None
+    covariates_2: tuple[np.ndarray, np.ndarray] | None = None
+    lag_dependent: bool = True
+    n_basis: int = 8
+    ridge: float = 1.0
 
 
 class GLMFit(NamedTuple):
@@ -369,10 +438,24 @@ def _glm_pass(coef, bins, basis, n_filters, shared, cov, n_bands, intensity):
     val = np.ones(n_coef)
     loglik = 0.0
     past = 0  # number of spikes before bin t
+    skip_to = 0
     for t in range(intensity.size):
+        if t < skip_to:
+            continue
         # nonzero regressors of this bin, in ascending coefficient order
         n = 1
         lag = t - bins[past - 1] - 1 if past > 0 else n_lags
+        if lag >= n_lags and n_cov == 0:
+            # only the baseline is active until the next spike
+            skip_to = bins[past] if past < bins.size else intensity.size
+            same = skip_to - t
+            if same > 0:
+                mu = np.exp(min(max(coef[0], _MIN_ETA), _MAX_ETA))
+                intensity[t:skip_to] = mu
+                loglik -= same * mu
+                grad[0] -= same * mu
+                info[0, 0] += same * mu * mu / np.expm1(mu)
+                continue
         if lag < n_lags:
             hist[:] = 0.0
             for r in range(past):

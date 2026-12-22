@@ -6,7 +6,7 @@
 
 ### `run_P`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/spike_functions/sttc_methods.py#L56)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/spike_functions/sttc_methods.py#L58)
 
 ```python
 run_P(spk_times_1: np.ndarray, spk_times_2: np.ndarray, dt: Union[int, float]) -> tuple[int, int]
@@ -14,7 +14,7 @@ run_P(spk_times_1: np.ndarray, spk_times_2: np.ndarray, dt: Union[int, float]) -
 
 ### `run_T`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/spike_functions/sttc_methods.py#L84)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/spike_functions/sttc_methods.py#L86)
 
 ```python
 run_T(spk_train: np.ndarray, dt: Union[float, int], start: Union[float, int], stop: Union[float, int]) -> float
@@ -35,7 +35,7 @@ guarantees.
 
 ### `sttc`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/spike_functions/sttc_methods.py#L196)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/spike_functions/sttc_methods.py#L198)
 
 ```python
 sttc(spk_times_1: np.ndarray, spk_times_2: np.ndarray, dt: float | int, start: float | int, stop: float | int) -> tuple[float, int, int, int, int]
@@ -90,7 +90,7 @@ therefore always means "unmeasurable", never "uncorrelated".
 
 ### `surrogate_support`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/spike_functions/sttc_methods.py#L339)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/spike_functions/sttc_methods.py#L341)
 
 ```python
 surrogate_support(spk_times_1: np.ndarray, spk_times_2: np.ndarray, dt: float | int, start: float | int, stop: float | int, null: NullModel) -> int | float
@@ -114,7 +114,7 @@ different surrogates can yield the same coefficient.
 - **dt** (`float | int`) — Coincidence window of the STTC.
 - **start** (`float | int`) — Start of the analysis window.
 - **stop** (`float | int`) — End of the analysis window.
-- **null** (`NullModel`) — Null model; see ``sttc_surrogate_dist`` and the null config classes. "poisson" and the jitter family ("jitter", "interval_jitter", "adaptive_dither", "joint_isi", "operational_dither", "operational_joint_isi") draw continuous ensembles (unbounded support); "isi_shuffle" support is the product of the multiset permutation counts of both trains' IEIs; "pattern_jitter" support is the number of admissible run placements (``inf`` once it is too large to matter); "circular_shift" support is the number of admissible integer shifts for integer spike times and unbounded for float spike times.
+- **null** (`NullModel`) — Null model; see ``sttc_surrogate_dist`` and the null config classes. "poisson", "glm" and the jitter family ("jitter", "interval_jitter", "adaptive_dither", "joint_isi", "operational_dither", "operational_joint_isi") draw continuous ensembles (unbounded support); "isi_shuffle" support is the product of the multiset permutation counts of both trains' IEIs; "pattern_jitter" support is the number of admissible run placements (``inf`` once it is too large to matter); "circular_shift" support is the number of admissible integer shifts for integer spike times and unbounded for float spike times.
 
 **Returns:**
 
@@ -124,7 +124,7 @@ different surrogates can yield the same coefficient.
 
 ### `sttc_surrogate_dist`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/spike_functions/sttc_methods.py#L443)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/spike_functions/sttc_methods.py#L447)
 
 ```python
 sttc_surrogate_dist(spk_times_1: np.ndarray, spk_times_2: np.ndarray, dt: float | int, start: float | int, stop: float | int, null: NullModel, reps: int = 1000, rng: int | np.random.Generator | None = None) -> np.ndarray
@@ -137,8 +137,8 @@ windows) must be given in one consistent unit - samples, seconds or
 milliseconds, anything works as long as it is the same for every argument.
 Surrogates are generated in vectorized chunks and evaluated with the numba
 STTC in parallel over reps. Both trains must contain spikes and lie
-inside ``[start, stop]``. Renewal ("poisson") surrogate trains that come
-out empty are redrawn (the null is conditioned on at least one spike,
+inside ``[start, stop]``. Simulated ("poisson" and "glm") surrogate trains that
+come out empty are redrawn (the null is conditioned on at least one spike,
 since the STTC of an empty train is undefined). A surrogate pair whose
 STTC is unmeasurable (``nan``, both halves saturated) is kept in the
 returned array; ``surrogate_p_value`` excludes such values with a
@@ -151,7 +151,7 @@ warning.
 - **dt** (`float | int`) — Coincidence window of the STTC.
 - **start** (`float | int`) — Start of the analysis window.
 - **stop** (`float | int`) — End of the analysis window.
-- **null** (`NullModel`) — Null model for the surrogates: one of the config classes ``PoissonNull`` (rate-matched renewal), ``ISIShuffleNull``, ``CircularShiftNull``, ``JitterNull``, ``IntervalJitterNull``, ``AdaptiveDitherNull``, ``JointISINull``, ``OperationalDitherNull``, ``OperationalJointISINull`` or ``PatternJitterNull``, or the name string of one of them. The class docstrings describe the models and their parameters; ``JitterNull.window``, ``IntervalJitterNull.width``, ``JointISINull.dither``, ``OperationalDitherNull.dither``, ``OperationalJointISINull.dither`` and ``PatternJitterNull.width`` default to ``4 * dt``. That is a full width for the jitters (``+/- 2 * dt`` for ``JitterNull``, the bin width for ``IntervalJitterNull`` and ``PatternJitterNull``) but a half-width for the dithers (up to ``+/- 4 * dt``). Required: the null is the hypothesis being tested. ``PatternJitterNull`` needs an explicit ``history``, so its name string alone is rejected.
+- **null** (`NullModel`) — Null model for the surrogates: one of the config classes ``PoissonNull`` (rate-matched renewal), ``ISIShuffleNull``, ``CircularShiftNull``, ``JitterNull``, ``IntervalJitterNull``, ``AdaptiveDitherNull``, ``JointISINull``, ``OperationalDitherNull``, ``OperationalJointISINull``, ``PatternJitterNull`` or ``GLMNull``, or the name string of one of them. The class docstrings describe the models and their parameters; ``JitterNull.window``, ``IntervalJitterNull.width``, ``JointISINull.dither``, ``OperationalDitherNull.dither``, ``OperationalJointISINull.dither`` and ``PatternJitterNull.width`` default to ``4 * dt``. That is a full width for the jitters (``+/- 2 * dt`` for ``JitterNull``, the bin width for ``IntervalJitterNull`` and ``PatternJitterNull``) but a half-width for the dithers (up to ``+/- 4 * dt``). Required: the null is the hypothesis being tested. ``PatternJitterNull`` and ``GLMNull`` need an explicit ``history``, so their name strings alone are rejected.
 - **reps** (`int`, default: `1000`) — Number of surrogate pairs. Defaults to 1000.
 - **rng** (`int | np.random.Generator | None`, default: `None`) — Seed or generator for the surrogates. Defaults to None.
 
@@ -161,7 +161,7 @@ warning.
 
 ### `sttc_significance`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/spike_functions/sttc_methods.py#L522)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/spike_functions/sttc_methods.py#L526)
 
 ```python
 sttc_significance(spk_times_1: np.ndarray, spk_times_2: np.ndarray, dt: float | int, start: float | int, stop: float | int, null: NullModel, alpha: float = 0.05, risk_eps: float = 0.05, max_reps: int = 10000, min_reps: int = 100, rng: int | np.random.Generator | None = None, chunk_reps: int = 128) -> SttcSignificanceResult

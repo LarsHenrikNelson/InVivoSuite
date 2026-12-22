@@ -7,6 +7,7 @@ from ..surrogates import (
     CSMTail as _CSMTail,
     CircularShiftNull,
     AdaptiveDitherNull,
+    GLMNull,
     ISIShuffleNull,
     IntervalJitterNull,
     JitterNull,
@@ -34,6 +35,7 @@ from ..surrogates import (
 __all__ = [
     "CircularShiftNull",
     "AdaptiveDitherNull",
+    "GLMNull",
     "ISIShuffleNull",
     "IntervalJitterNull",
     "JitterNull",
@@ -362,7 +364,7 @@ def surrogate_support(
         start (float | int): Start of the analysis window.
         stop (float | int): End of the analysis window.
         null (NullModel): Null model; see ``sttc_surrogate_dist``
-            and the null config classes. "poisson" and the jitter family
+            and the null config classes. "poisson", "glm" and the jitter family
             ("jitter", "interval_jitter", "adaptive_dither", "joint_isi",
             "operational_dither", "operational_joint_isi") draw continuous
             ensembles (unbounded support); "isi_shuffle" support
@@ -387,6 +389,8 @@ def _row_bytes(prep: NullPrep) -> int:
     if prep.method == "poisson":
         _, _, n_est_1, n_est_2 = prep.params
         return 24 * (n_est_1 + n_est_2) + 256
+    if prep.method == "glm":
+        return 24 * sum(fit.max_spikes for fit in prep.params) + 256
     if prep.method == "circular_shift":
         return 24 * prep.t2.size + 256
     return 24 * (prep.t1.size + prep.t2.size) + 256
@@ -426,7 +430,7 @@ class _SurrogateStream:
         prep = self._prep
         dt, start, stop = prep.scale, prep.start, prep.stop
         out = np.empty(rows, dtype=np.float64)
-        if prep.method == "poisson":
+        if prep.method in ("poisson", "glm"):
             _sttc_ragged_kernel(
                 drawn.mat1, drawn.counts1, drawn.mat2, drawn.counts2,
                 dt, start, stop, out,
@@ -457,8 +461,8 @@ def sttc_surrogate_dist(
     milliseconds, anything works as long as it is the same for every argument.
     Surrogates are generated in vectorized chunks and evaluated with the numba
     STTC in parallel over reps. Both trains must contain spikes and lie
-    inside ``[start, stop]``. Renewal ("poisson") surrogate trains that come
-    out empty are redrawn (the null is conditioned on at least one spike,
+    inside ``[start, stop]``. Simulated ("poisson" and "glm") surrogate trains that
+    come out empty are redrawn (the null is conditioned on at least one spike,
     since the STTC of an empty train is undefined). A surrogate pair whose
     STTC is unmeasurable (``nan``, both halves saturated) is kept in the
     returned array; ``surrogate_p_value`` excludes such values with a
@@ -475,8 +479,8 @@ def sttc_surrogate_dist(
             ``ISIShuffleNull``, ``CircularShiftNull``,
             ``JitterNull``, ``IntervalJitterNull``, ``AdaptiveDitherNull``,
             ``JointISINull``, ``OperationalDitherNull``,
-            ``OperationalJointISINull`` or ``PatternJitterNull``, or the name
-            string of one of them. The class docstrings describe the models
+            ``OperationalJointISINull``, ``PatternJitterNull`` or ``GLMNull``,
+            or the name string of one of them. The class docstrings describe the models
             and their parameters; ``JitterNull.window``,
             ``IntervalJitterNull.width``, ``JointISINull.dither``,
             ``OperationalDitherNull.dither``,
@@ -487,8 +491,8 @@ def sttc_surrogate_dist(
             ``PatternJitterNull``) but
             a half-width for the dithers (up to ``+/- 4 * dt``). Required:
             the null is the hypothesis being tested.
-            ``PatternJitterNull`` needs an explicit ``history``, so its name
-            string alone is rejected.
+            ``PatternJitterNull`` and ``GLMNull`` need an explicit
+            ``history``, so their name strings alone are rejected.
         reps (int, optional): Number of surrogate pairs. Defaults to 1000.
         rng (int | np.random.Generator | None, optional): Seed or generator for
             the surrogates. Defaults to None.
