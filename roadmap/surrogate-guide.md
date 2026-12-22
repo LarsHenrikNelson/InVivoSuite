@@ -6,7 +6,7 @@ Next: Phase 1 (chapter "What does a surrogate keep?")
 
 ## Motivation
 
-Ten nulls ship behind one `null=` argument. Each class docstring describes
+Eleven nulls ship behind one `null=` argument. Each class docstring describes
 its own null, but nothing compares them, says which scientific question each
 one answers, or explains what happens when the STTC's `dt` changes. This is
 easy to get wrong without noticing: `null="jitter"` and
@@ -40,6 +40,7 @@ so the "keeps" column is the hypothesis being tested.
 | `joint_isi` | serial ISI structure | as above, plus the joint ISI density (approximately) | timing finer than the local ISI, within `dither` |
 | `operational_dither` | supplied rate profile, fast or slow | count, rate profile | timing beyond that profile, within `dither` |
 | `operational_joint_isi` | supplied rate profile and ISI regularity | count, order, rate profile, operational-time ISI structure | timing finer than the local ISI, within `dither` |
+| `glm` | fitted intensity: recent spikes and covariates | mean rate, refractoriness, ISIs and bursts (as fitted), covariate dependence | everything the model does not describe, including shared drift without a covariate; spike count varies |
 | `pattern_jitter` | bursts as units, on a binned rate | ISIs up to `history` exactly, bursts, run onsets per bin of `width` | placement of bursts and single spikes within a bin, longer ISIs |
 
 Without `rate_1` / `rate_2` the two operational nulls estimate the rate from
@@ -57,7 +58,7 @@ two modes apart.
 | Is there synchrony beyond a known shared drive (stimulus, population)? | `operational_dither` with a supplied rate | the rate must come from outside the tested pair (`PopulationRate`) |
 | The same, also keeping ISI structure? | `operational_joint_isi` with a supplied rate | loses power at large `dt` |
 | Do bursts co-occur, whatever their internal timing? | `pattern_jitter` | needs `history` above the within-burst ISI; shared rate faster than `width` also rejects |
-| Is there synchrony beyond history and covariates? | none yet | GLM (structure-aware Phase 5) |
+| Is there synchrony beyond history and covariates? | `glm` with covariates | check the fit; covariates must enter in the right shape; without covariates shared drift also rejects |
 
 Comparing nulls helps locate an effect: rejected by `circular_shift` but not
 by `interval_jitter` points to co-modulation slower than `width`. The nulls

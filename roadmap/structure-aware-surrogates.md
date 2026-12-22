@@ -1,8 +1,8 @@
 # Structure-aware surrogate nulls (interval jitter, adaptive dither, joint-ISI dither, operational-time dither, pattern jitter, point-process GLM)
 
-Status: in flight (Phases 0-4 done)
+Status: in flight (Phases 0-5 done)
 Depends on: surrogate-module
-Next: Phase 5 (point-process GLM)
+Next: Phase 5b (GLM null for the PPC)
 
 ## Motivation
 
@@ -227,24 +227,39 @@ without new statistics code.
       `interval_jitter`; bursts with a shared slow rate <= 7/40 rejected
       where `interval_jitter` rejects >= 14/20; co-timed bursts detected
       >= 11/12 at `dt` = 25 and 75 ms where `adaptive_dither` finds <= 2/12.
-- [ ] **Phase 5 — point-process GLM surrogates (`GLMNull`, name `glm`).** Fit
-      a discrete-time conditional-intensity GLM (Poisson log-likelihood, log
-      link; history via a basis expansion of past spike counts — raised
-      cosines as the default candidate — plus optional covariates:
-      analog-input channels, LFP band power/phase) and generate surrogates by
-      simulating from the fit (thinning or rescaled-time inverse sampling).
-      `statsmodels` is already a core dependency; decide at scheduling
-      between `statsmodels.api.GLM` and a hand-rolled IRLS/L-BFGS in
-      NumPy/SciPy. The time-rescaling KS goodness-of-fit test (Brown et al.
-      2002) is surfaced as a fit diagnostic. Manager wiring is out of scope;
-      the consumer-facing surface stays the null-config dispatch.
-      *Acceptance:* recovers a known rate on inhomogeneous synthetic data;
-      homogeneous-Poisson trains give calibrated level sims (the no-history,
-      no-covariate limit); planted refractory/burst structure is recovered by
-      the history terms; as a PPC alternative null, the burst flagship
-      (within-burst phase similarity) is reproduced by the null and not
-      flagged while genuine phase locking is detected — with the PPC default
-      staying circular shift until these sims pass.
+- [x] **Phase 5 — point-process GLM (`GLMNull`, name `glm`).** Shipped in
+      `surrogates/glm.py` (NumPy + numba, no `statsmodels`). `fit_glm` fits
+      one train on bins of `history / 100` by default: baseline, raised
+      cosines on log lag, optional covariates `(times, values)`, ridge
+      penalty, Fisher scoring. A bin holds a spike with probability
+      `1 - exp(-mu)`, which is also what `simulate_glm` draws. `GLMFit`
+      carries the time-rescaled ISIs and their KS test. `GLMNull` fits both
+      trains and simulates both; `history` is required. Two defaults depart
+      from the published model, each switchable (maintainer decision
+      2026-12-22, Notes): `recent_spikes=2` (`None` = published sum over all
+      spikes) and `lag_dependent=True` (`False` = published additive
+      covariates). Runaway simulations raise. STTC via `null=` (ragged
+      kernel, as `poisson`). PPC still circular-shift only.
+      *Acceptance* (`tests/test_glm.py`, 16 tests, `tests/test_glm_null.py`,
+      8 tests, ~26 s; plus two shared parametrized checks in
+      `tests/test_sttc_surrogates.py`): likelihood, gradient and information
+      equal a dense reference; a known 5 s sinusoidal rate recovered within
+      10 % everywhere and a 4 ms dead time by the history; count within 8 %
+      and short-ISI fraction within 0.04 for regular and irregular bursts;
+      the KS test rejects a fit without history; the published history runs
+      away on irregular bursts and says so; level <= 6/40 on Poisson trains
+      with and without history, <= 5/30 on bursty trains with >= 28/30 power
+      at `dt` = 5 and 50 ms; a shared 100 ms drive is flagged >= 17/20
+      without covariate, >= 14/20 additive, <= 4/20 lag-dependent.
+- [ ] **Phase 5b — GLM null for the PPC.** Evaluate `GLMNull` as an
+      alternative to the circular shift in `spike_lfp_functions/spike_phase.py`
+      and accept it there only if the simulations pass. Split from Phase 5
+      (maintainer decision 2026-12-22). To settle: simulated trains differ in
+      spike count, and rhythmic units need a `history` that spans the rhythm.
+      *Acceptance:* the within-burst phase-similarity flagship is reproduced
+      by the null and not flagged, including for rhythmic units that are not
+      locked to the LFP; genuine phase locking is detected; the PPC default
+      stays circular shift.
 
 ## Notes
 
@@ -508,8 +523,59 @@ without new statistics code.
   The onset anchor pays off at small `dt`, where a burst fills most of a
   bin. Not simulated: high-rate units, whose typical ISI approaches
   `history`.
-- Open questions to settle at scheduling: (c) GLM bin
-  size, penalty, history basis and covariate set.
+- Phase 5 design (settled 2026-12-22, maintainer decisions after a scratch
+  prototype; 300 s trains, `history` 100 ms, 1 ms bins). (1) Published
+  history: on irregular bursts all 200 simulated trains reached the spike
+  limit; on regular bursts 55 of 200. With only the last 1 or 2 spikes
+  none did. Level, power and fit were alike for 1, 2 and 3; 2 was chosen. (2) The Poisson
+  likelihood does not match a simulator with at most one spike per bin:
+  counts fell short by about 20 % on bursts. Hence `1 - exp(-mu)`. (3) An
+  additive covariate scales within-burst firing and burst onsets alike.
+  Most spikes lie within bursts, so the fitted effect is too small. Letting
+  it vary with the lag of the last spike (the history basis plus one
+  coefficient for no recent spike) repairs this. (4) `GLMNull` differs from
+  the dithers in that spike counts vary and nothing is anchored to the
+  observed spikes, so it is not blind above the within-burst ISI.
+- Phase 5 results, shipped code (2026-12-22; 300 s, 200 surrogates,
+  % rejected at `dt` = 5 / 25 / 125 ms). Bursts at 1/s as in Phase 4:
+  regular (5 spikes, 4 ms apart) and irregular (2-8 spikes, log-normal ISIs,
+  plus 2 Hz single spikes that ignore the drive). `p` is the true drive,
+  log-normal with SD 5 s (slow) or 100 ms (fast). 45-46 pairs per cell, so
+  +/- 6 points at the nominal level.
+
+  | Bursts, covariates | independent | shared slow | shared fast | 25 % co-timed |
+  |---|---|---|---|---|
+  | regular, none | 7 / 4 / 0 | 70 / 91 / 100 | 93 / 100 / 100 | 100 / 100 / 100 |
+  | regular, log p, additive | | 41 / 83 / 100 | 85 / 96 / 100 | |
+  | regular, log p | 4 / 4 / 2 | 0 / 2 / 2 | 2 / 0 / 0 | |
+  | regular, log p and p | | 4 / 0 / 0 | 0 / 0 / 0 | |
+  | irregular, none | 9 / 11 / 4 | 89 / 93 / 98 | 96 / 100 / 98 | 100 / 100 / 98 |
+  | irregular, log p, additive | | 22 / 31 / 20 | 29 / 27 / 13 | |
+  | irregular, log p | 9 / 11 / 4 | 16 / 20 / 7 | 20 / 31 / 20 | |
+  | irregular, log p and p | | 2 / 4 / 4 | 2 / 9 / 7 | |
+
+  `log p` alone fails on the irregular units because the single spikes
+  ignore the drive, so the log rate is not linear in `log p`; adding `p`
+  repairs it without knowing the mixture. The KS test does not notice (0 %
+  of these fits rejected): it judges the ISIs, not the covariates.
+
+  Rates from `PopulationRate` (60 units, couplings uniform in 0-1, planted =
+  10 % of spikes shared within +/- 2.5 ms, 72 pairs in 24 populations; log
+  rate as only covariate):
+
+  | Units, tau (ms) | independent, no covariate | independent | planted |
+  |---|---|---|---|
+  | Poisson, 50 | 44 / 60 / 58 | 8 / 18 / 3 | 100 / 100 / 67 |
+  | Poisson, 200 | 49 / 64 / 68 | 4 / 6 / 14 | 100 / 100 / 81 |
+  | irregular, 50 | 28 / 33 / 19 | 12 / 14 / 7 | 100 / 100 / 65 |
+  | irregular, 200 | 39 / 46 / 36 | 8 / 14 / 8 | 100 / 96 / 64 |
+
+  Several cells lie above 5 %: a noisy rate estimate does not explain all of
+  the drive. Adding the rate itself made no measurable difference here
+  (25-26 pairs per cell). Not simulated: high-rate units, recordings longer
+  than 300 s, several drives. A 61-column spline for unsupervised slow drift
+  has ~570 coefficients and is too slow to be useful (only 2 pairs per cell
+  finished); a cheaper drift term is not scheduled.
 - The five methods are independent phases; each lands standalone with the
   suite green. Phases 1-3 share the ISI-machinery theme and are cheapest to
   schedule together.
@@ -519,10 +585,9 @@ without new statistics code.
   the later Phase 2-4 nulls) when bursts must survive.
 - All new nulls have continuous support, so `warn_limited_support` never
   fires for them; `sttc_methods.surrogate_support` just reports inf.
-- Only the GLM phase can pull in new fitting code paths (`statsmodels` is
-  already core); everything else stays pure NumPy/SciPy + numba per the
+- All nulls, the GLM included, stay pure NumPy/SciPy + numba per the
   AGENTS rules (no scipy inside `@njit`).
-- The PPC circular-shift-only acceptance stays until Phase 5 passes its
+- The PPC circular-shift-only acceptance stays until Phase 5b passes its
   evaluation; the STTC gets every new null automatically through the
   existing dispatch.
 
