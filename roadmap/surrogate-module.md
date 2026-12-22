@@ -13,7 +13,7 @@ STTC-specific. PPC has the same problem as the STTC: the population
 distribution of the statistic is highly leptokurtotic, so population-level
 parametric thresholds fail and a per-pair surrogate null is needed — but for
 spike-LFP phase coupling the only sound null is the circular shift, which
-keeps the spike train (ISIs, bursts, rate co-modulation) and the phase trace
+keeps the spike train (ISIs, bursts, its own rate modulation) and the phase trace
 rigid and randomizes only their relative alignment. Extracting the machinery
 makes the PPC null a thin consumer instead of a second copy.
 

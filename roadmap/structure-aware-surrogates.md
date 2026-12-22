@@ -207,7 +207,8 @@ without new statistics code.
       population rate; level and power versus smoothing width, giving a
       documented default or rule; leaving the pair in is shown to matter or
       the exclusion is dropped; fitted `c` recovers the simulated coupling;
-      the null recommended per `dt` is stated in the docs (see Notes).
+      the null recommended per `dt` is stated in the docs (see Notes;
+      the chapter is tracked in `surrogate-guide.md`).
 - [ ] **Phase 4 — pattern jitter (`PatternJitterNull`, name
       `pattern_jitter`).** Detect multi-spike patterns (bursts first, via
       `max_interval_bursts`; repeated motifs are an explicit non-goal for

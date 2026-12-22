@@ -34,9 +34,9 @@ maintainer already used).
       fill checksums/RELEASE_TAG in `invivosuite/examples.py`, flip the two
       worked-example chapters from `execute: skip` to executed. *Acceptance:*
       docs CI fetches + executes them; checksums verified.
-- [ ] **Phase 4 — Remaining principles chapters.** Surrogates/STTC,
-      spike-phase (PPC), referencing deep-dive. *Acceptance:* same
-      execute-green standard.
+- [ ] **Phase 4 — Remaining principles chapters.** Spike-phase (PPC),
+      referencing deep-dive. The surrogates and STTC chapters are tracked
+      in `surrogate-guide.md`. *Acceptance:* same execute-green standard.
 - [ ] **Phase 5 — Maintenance ratchet.** Flip `gen_reference.py --strict`
       on in CI once the existing undocumented public objects are documented.
 
