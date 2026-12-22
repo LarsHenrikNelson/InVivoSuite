@@ -39,6 +39,11 @@ criteria live in `ROADMAP.md` and `roadmap/`.
   fixed in real time, so the joint ISI histogram is not mixed with the
   rate profile. Takes the same rate profiles as `"operational_dither"`
   and the same `symmetric` option as `"joint_isi"`.
+- **Population rate profiles** (`functions.surrogates.PopulationRate`):
+  builds `rate_1` / `rate_2` for the operational-time nulls from the other
+  recorded units, for recordings without trials. Leaves out both tested
+  trains, fits each unit's coupling to the population, and supports unit
+  groups, a minimum rate and equal unit weighting.
 - **The STTC null is now a required argument**: `sttc_surrogate_dist`,
   `sttc_significance` and `surrogate_support` no longer default to a null
   (previously `"poisson"`, `"circular_shift"` and `"circular_shift"`),

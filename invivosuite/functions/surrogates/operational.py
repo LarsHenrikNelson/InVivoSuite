@@ -13,11 +13,12 @@ that share them).
 The paper estimates the rate from a PSTH over many trials, so one spike
 barely shapes its own map. Here the caller supplies the rate profile per
 train (``rate_1`` / ``rate_2``: a trial-averaged PSTH, a stimulus model, a
-fitted intensity). Without one the rate is estimated from the train
-itself with a Gaussian kernel, and then each spike's own kernel bump
-dominates the rate around it: the spike can only move within a fraction
-of its own bump, so the null is conservative (roughly a jitter of the
-kernel scale) - see ``OperationalDitherNull`` and
+fitted intensity, or the other recorded units via
+``surrogates.population.PopulationRate``). Without one the rate is
+estimated from the train itself with a Gaussian kernel, and then each
+spike's own kernel bump dominates the rate around it: the spike can only
+move within a fraction of its own bump, so the null is conservative
+(roughly a jitter of the kernel scale) - see ``OperationalDitherNull`` and
 ``roadmap/structure-aware-surrogates.md`` (Phase 3) for the measurements,
 including why a leave-one-out rate does not help.
 
@@ -82,7 +83,8 @@ class OperationalDitherNull(NamedTuple):
             increasing sample times covering ``[start, stop]`` and
             non-negative rates, linearly interpolated. Only the shape
             matters (the profile is rescaled to the spike count), so any
-            rate unit works. ``None`` estimates the rate from the train.
+            rate unit works. ``PopulationRate.pair`` builds both from the
+            other recorded units. ``None`` estimates the rate from the train.
             Defaults to None.
         bandwidth (float | None): Kernel SD of the self-estimated rate,
             used only where the matching ``rate_*`` is ``None``; ``None``

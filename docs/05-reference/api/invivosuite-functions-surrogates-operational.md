@@ -17,11 +17,12 @@ that share them).
 The paper estimates the rate from a PSTH over many trials, so one spike
 barely shapes its own map. Here the caller supplies the rate profile per
 train (``rate_1`` / ``rate_2``: a trial-averaged PSTH, a stimulus model, a
-fitted intensity). Without one the rate is estimated from the train
-itself with a Gaussian kernel, and then each spike's own kernel bump
-dominates the rate around it: the spike can only move within a fraction
-of its own bump, so the null is conservative (roughly a jitter of the
-kernel scale) - see ``OperationalDitherNull`` and
+fitted intensity, or the other recorded units via
+``surrogates.population.PopulationRate``). Without one the rate is
+estimated from the train itself with a Gaussian kernel, and then each
+spike's own kernel bump dominates the rate around it: the spike can only
+move within a fraction of its own bump, so the null is conservative
+(roughly a jitter of the kernel scale) - see ``OperationalDitherNull`` and
 ``roadmap/structure-aware-surrogates.md`` (Phase 3) for the measurements,
 including why a leave-one-out rate does not help.
 
@@ -33,7 +34,7 @@ within a window that is fixed in real time.
 
 ### `OperationalDitherNull`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/operational.py#L47)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/operational.py#L48)
 
 Operational-time dither null (Louis, Gerstein, Grün & Diesmann 2010).
 
@@ -66,12 +67,12 @@ tests synchrony finer than about the bandwidth.
 **Attributes:**
 
 - **dither** (`float | None`) — Real-time dither reach at the train's mean rate; ``None`` falls back to the caller's jitter default (for the STTC ``4 * dt``). Defaults to None.
-- **rate_1,** (`rate_2 (tuple[np.ndarray, np.ndarray] | None`) — Rate profile of train 1 / train 2 as ``(times, rates)``: strictly increasing sample times covering ``[start, stop]`` and non-negative rates, linearly interpolated. Only the shape matters (the profile is rescaled to the spike count), so any rate unit works. ``None`` estimates the rate from the train. Defaults to None.
+- **rate_1,** (`rate_2 (tuple[np.ndarray, np.ndarray] | None`) — Rate profile of train 1 / train 2 as ``(times, rates)``: strictly increasing sample times covering ``[start, stop]`` and non-negative rates, linearly interpolated. Only the shape matters (the profile is rescaled to the spike count), so any rate unit works. ``PopulationRate.pair`` builds both from the other recorded units. ``None`` estimates the rate from the train. Defaults to None.
 - **bandwidth** (`float | None`) — Kernel SD of the self-estimated rate, used only where the matching ``rate_*`` is ``None``; ``None`` uses ``dither``. Wider kernels move spikes further but stop resolving bursts (at ``2.5 * dither`` the STTC burst flagship is already flagged). Defaults to None.
 
 ### `OperationalJointISINull`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/operational.py#L100)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/operational.py#L102)
 
 Joint-ISI dither in operational time (OJISID, Louis et al. 2010).
 
@@ -119,7 +120,7 @@ anti-conservative on sparse bursty trains here as well.
 
 ### `OperationalPrep`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/operational.py#L171)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/operational.py#L173)
 
 Per-train constants of the operational-time dither.
 
@@ -132,7 +133,7 @@ Per-train constants of the operational-time dither.
 
 ### `OperationalJointISIPrep`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/operational.py#L307)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/operational.py#L309)
 
 Per-train constants of the operational-time joint-ISI dither.
 
@@ -145,7 +146,7 @@ Per-train constants of the operational-time joint-ISI dither.
 
 ### `operational_prep`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/operational.py#L253)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/operational.py#L255)
 
 ```python
 operational_prep(times: np.ndarray, start: float, stop: float, dither: float, rate: tuple[np.ndarray, np.ndarray] | None, bandwidth: float) -> OperationalPrep
@@ -168,7 +169,7 @@ Build the operational-time map and constants of one train.
 
 ### `operational_joint_isi_prep`
 
-[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/operational.py#L322)
+[source ↗](https://github.com/LarsHenrikNelson/InVivoSuite/blob/main/invivosuite/functions/surrogates/operational.py#L324)
 
 ```python
 operational_joint_isi_prep(times: np.ndarray, start: float, stop: float, dither: float, rate: tuple[np.ndarray, np.ndarray] | None, bandwidth: float, sigma: float, use_sqrt: bool, cutoff: bool, symmetric: bool) -> OperationalJointISIPrep

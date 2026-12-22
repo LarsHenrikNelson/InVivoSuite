@@ -28,6 +28,8 @@ Submodules:
   caller-supplied) rate profile, and its joint-ISI counterpart
   (``OperationalJointISINull``), which applies the ``joint_isi`` kernel to
   the operational-time train.
+- ``population`` - ``PopulationRate``, which builds the rate profiles of the
+  operational-time nulls from the other recorded units.
 - ``significance`` - ``surrogate_p_value`` and ``sequential_mc_test``.
 
 Every public name is re-exported here, so

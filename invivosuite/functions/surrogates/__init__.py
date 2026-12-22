@@ -24,6 +24,8 @@ Submodules:
   caller-supplied) rate profile, and its joint-ISI counterpart
   (``OperationalJointISINull``), which applies the ``joint_isi`` kernel to
   the operational-time train.
+- ``population`` - ``PopulationRate``, which builds the rate profiles of the
+  operational-time nulls from the other recorded units.
 - ``significance`` - ``surrogate_p_value`` and ``sequential_mc_test``.
 
 Every public name is re-exported here, so
@@ -77,6 +79,7 @@ from .core import (
 from .jitter import AdaptiveDitherNull, IntervalJitterNull, JitterNull
 from .joint_isi import JointISINull
 from .operational import OperationalDitherNull, OperationalJointISINull
+from .population import PairRates, PopulationRate
 from .significance import (
     CSMTail,
     SignificanceResult,
@@ -99,7 +102,9 @@ __all__ = [
     "NullPrep",
     "OperationalDitherNull",
     "OperationalJointISINull",
+    "PairRates",
     "PoissonNull",
+    "PopulationRate",
     "SignificanceResult",
     "SurrogateDraw",
     "SurrogateStream",
