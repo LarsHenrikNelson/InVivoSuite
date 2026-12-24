@@ -65,6 +65,11 @@ criteria live in `ROADMAP.md` and `roadmap/`.
   because the null defines the hypothesis being tested. Pass the old name
   to reproduce earlier results. The docstrings now say that the circular
   shift does *not* preserve rate modulation shared by the trains.
+- **`sttc_crosscorr` lag sign reversed**: a peak at a positive lag now
+  means that train 2 fires after train 1, the usual cross-correlogram
+  convention. It was the opposite before, so negate the lags to reproduce
+  earlier results. The function moved to `spike_functions.sttc_lags`; the
+  old import path still works. `isttc` is unchanged.
 
 ## 2026.05.05
 

@@ -75,6 +75,7 @@ module, grouped by subpackage.
 - [`invivosuite.functions.spike_functions.spike_freq_adapt`](invivosuite-functions-spike_functions-spike_freq_adapt.md) — 
 - [`invivosuite.functions.spike_functions.spike_metrics`](invivosuite-functions-spike_functions-spike_metrics.md) — 
 - [`invivosuite.functions.spike_functions.spike_synchrony`](invivosuite-functions-spike_functions-spike_synchrony.md) — 
+- [`invivosuite.functions.spike_functions.sttc_lags`](invivosuite-functions-spike_functions-sttc_lags.md) — STTC as a function of the lag between two spike trains.
 - [`invivosuite.functions.spike_functions.sttc_methods`](invivosuite-functions-spike_functions-sttc_methods.md) — 
 - [`invivosuite.functions.spike_functions.synthetic_spike_train`](invivosuite-functions-spike_functions-synthetic_spike_train.md) — 
 - [`invivosuite.functions.spike_functions.word_analysis`](invivosuite-functions-spike_functions-word_analysis.md) — 

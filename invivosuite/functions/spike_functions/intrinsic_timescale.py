@@ -3,7 +3,8 @@ from typing import NamedTuple, TypeVar
 import numpy as np
 from scipy import optimize
 
-from .sttc_methods import sttc
+# re-exported: both lived in this module before
+from .sttc_lags import _sttc_positive_lags, sttc_crosscorr
 
 
 class ModelMetrics(NamedTuple):
@@ -137,61 +138,3 @@ class SExpDecay:
         r2: int | float = self._r_squared(popt, x, y)
         self._model_metrics = ModelMetrics(chisq, r2, residuals, uncertain)
         return self._params
-
-
-def _sttc_positive_lags(
-    timestamps1: np.ndarray,
-    timestamps2: np.ndarray,
-    dt: float,
-    nlags: int,
-    max_lag: float,
-    start: float,
-    stop: float,
-) -> tuple[np.ndarray, np.ndarray]:
-    rec_len = stop - start
-    lags = np.linspace(0, max_lag, endpoint=True, num=nlags)
-    output = np.zeros(nlags)
-    for index, lag in enumerate(lags):
-        win_len = rec_len - lag
-        if win_len <= 0:
-            output[index] = np.nan
-            continue
-
-        # timestamps1 shifted by +lag: filter to [start+lag, stop]
-        idx1_lo = np.searchsorted(timestamps1, start + lag, side="left")
-        idx1_hi = np.searchsorted(timestamps1, stop, side="right")
-        a = timestamps1[idx1_lo:idx1_hi].astype(np.float64) - lag - start
-
-        # timestamps2: filter to [start, stop - lag]
-        idx2_lo = np.searchsorted(timestamps2, start, side="left")
-        idx2_hi = np.searchsorted(timestamps2, stop - lag, side="right")
-        b = timestamps2[idx2_lo:idx2_hi].astype(np.float64) - start
-
-        # The subtractions can land an ulp outside [0, win_len]; clip so the
-        # validating sttc does not reject spikes that are inside by
-        # construction (clipping preserves the sort order).
-        np.clip(a, 0.0, win_len, out=a)
-        np.clip(b, 0.0, win_len, out=b)
-        output[index] = sttc(a, b, dt=dt, start=0.0, stop=win_len)[0]
-    return lags, output
-
-
-def sttc_crosscorr(
-    timestamps1: np.ndarray,
-    timestamps2: np.ndarray,
-    dt: float,
-    nlags: int,
-    max_lag: float,
-    start: float,
-    stop: float,
-) -> tuple[np.ndarray, np.ndarray]:
-    pos_lags, pos_vals = _sttc_positive_lags(
-        timestamps1, timestamps2, dt, nlags, max_lag, start, stop
-    )
-    neg_lags, neg_vals = _sttc_positive_lags(
-        timestamps2, timestamps1, dt, nlags, max_lag, start, stop
-    )
-    # Combine: negative (reversed, excluding 0) + positive
-    lags = np.concatenate((-neg_lags[::-1][:-1], pos_lags))  # drop duplicate 0
-    values = np.concatenate((neg_vals[::-1][:-1], pos_vals))
-    return lags, values
