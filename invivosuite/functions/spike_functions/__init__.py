@@ -10,6 +10,7 @@ from .spike_metrics import *
 from .spike_synchrony import synchronous_periods
 from .sttc_lags import _sttc_positive_lags, sttc_crosscorr
 from .sttc_methods import *
+from .surprising_sttc import *
 from .synthetic_spike_train import (
     _fit_iei,
     circular_shift_train,

@@ -12,6 +12,11 @@ criteria live in `ROADMAP.md` and `roadmap/`.
 - **Example-data pipeline**: `invivosuite.examples` (pooch-based fetch of
   the pinned release assets), `tools/trim_recording.py` for reproducible
   window trims with provenance.
+- **Distance-corrected STTC outliers** (`spike_functions.surprising_sttc`):
+  finds the partners of a unit whose STTC lies outside the band predicted by
+  distance, and builds a directed hubness graph from all units
+  (`create_surprise_graph`) with network, node and edge metrics. A
+  descriptive effect size, not a significance test.
 - **Structure-aware jitter nulls** (`functions.surrogates`, now a package
   with `core` / `jitter` / `significance` submodules; imports unchanged):
   `IntervalJitterNull` (`"interval_jitter"`, per-bin
