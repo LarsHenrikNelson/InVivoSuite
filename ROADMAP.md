@@ -18,6 +18,7 @@ started only when the maintainer asks.
 | [Structure-aware surrogate nulls](roadmap/structure-aware-surrogates.md) | in flight (Phases 0-5 done: package split, interval_jitter + adaptive_dither, joint_isi + symmetrized default, operational_dither with caller-supplied rate, operational_joint_isi, population rate profiles, pattern_jitter, point-process GLM; next 5b: GLM null for the PPC) | surrogate-module |
 | [Surrogate guide (choosing a null, `dt` and the STTC)](roadmap/surrogate-guide.md) | in flight (Phase 0 done: `null` required, docstrings corrected; next 1: first docs chapter) | structure-aware-surrogates (0-3b), docs-site |
 | [Lagged synchrony (cross-correlation, changing lead/lag)](roadmap/lagged-synchrony.md) | in flight (Phase 0 done: lag sign flipped, `sttc_crosscorr` documented; next 1: raw cross-correlogram) | surrogate-module; trial-synchrony 0-1 for its Phase 3 |
+| [Surprising STTC (distance-corrected outliers, hubness)](roadmap/surprising-sttc.md) | in flight (Phases 0-1 done: module, firing-rate simulation; next 2: check on recordings) | surrogate-guide 2 for its Phase 3 |
 | [Trial- and epoch-based synchrony](roadmap/trial-synchrony.md) | unscheduled | structure-aware-surrogates (0-4) |
 
 ## Future / optional (not scheduled)
